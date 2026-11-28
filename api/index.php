@@ -280,6 +280,10 @@ try {
                 ");
                 $stmt->execute([$postIdStr, $categoryId, $shortCode, $title, $slug, $excerpt, $content, $image, $status, $postType]);
                 $newId = (string) $pdo->lastInsertId();
+                if ($status === 'published') {
+                    require_once dirname(__DIR__) . '/push-helper.php';
+                    push_notify_new_post($pdo, ['title' => $title, 'slug' => $slug, 'image' => $image]);
+                }
                 $respond(201, [
                     'success' => true,
                     'message' => 'Post created.',

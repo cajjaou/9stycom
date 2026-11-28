@@ -1720,6 +1720,10 @@ try {
                     VALUES (?, ?, 1, ?, ?, ?, ?, ?, '', ?, ?, 'article')
                 ");
                 $stmt->execute([$post_id, $short_code, $category_id, $title, $slug, $excerpt, $content, $image ?: '', $status]);
+                if ($status === 'published') {
+                    require_once __DIR__ . '/../push-helper.php';
+                    push_notify_new_post($pdo, ['title' => $title, 'slug' => $slug, 'image' => $image ?: '']);
+                }
             }
             echo json_encode(['success' => true, 'message' => 'تم حفظ الخبر بنجاح.']);
             break;

@@ -295,6 +295,21 @@ function installer_ensure_default_schema(mysqli $db): array
             KEY `idx_api_logs_resource` (`resource`),
             KEY `idx_api_logs_key` (`api_key_id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        'push_subscriptions' => "CREATE TABLE IF NOT EXISTS `push_subscriptions` (
+            `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+            `endpoint` VARCHAR(512) NOT NULL,
+            `endpoint_hash` CHAR(64) NOT NULL,
+            `p256dh` VARCHAR(255) DEFAULT NULL,
+            `auth` VARCHAR(100) DEFAULT NULL,
+            `ip_hash` CHAR(64) DEFAULT NULL,
+            `user_agent` VARCHAR(500) DEFAULT NULL,
+            `is_active` TINYINT(1) NOT NULL DEFAULT 1,
+            `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_push_endpoint_hash` (`endpoint_hash`),
+            KEY `idx_push_active` (`is_active`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
     ];
 
     foreach ($defaultTables as $tbl => $ddl) {
