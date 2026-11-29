@@ -2152,19 +2152,102 @@ function loadAnalyticsCategoriesTable() {
 }
 
 // ---------- Posts ----------
-function renderPosts(container, page = 1) {
-  container.innerHTML = `
+var postsState = { page: 1, search: '', status: '', category_id: '', selectedIds: new Set() };
+var postsSearchTimer = null;
+
+function copyPostShortUrl(code) {
+  const url = 'https://9sty.com/s/' + encodeURIComponent(code);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => showToast('تم نسخ الرابط المختصر: ' + url));
+  } else {
+    const inp = document.createElement('input');
+    document.body.appendChild(inp);
+    inp.value = url;
+    inp.select();
+    document.execCommand('copy');
+    document.body.removeChild(inp);
+    showToast('تم نسخ الرابط المختصر: ' + url);
+  }
+}
+
+function updatePostsBulkBar() {
+  const bar = document.getElementById('posts-bulk-bar');
+  const cntEl = document.getElementById('posts-selected-count');
+  const n = postsState.selectedIds.size;
+  if (bar) bar.style.display = n > 0 ? 'inline-flex' : 'none';
+  if (cntEl) cntEl.textContent = String(n);
+}
+
+function toggleSelectAllPosts(master) {
+  document.querySelectorAll('.post-row-check').forEach(cb => {
+    cb.checked = master.checked;
+    const id = parseInt(cb.value, 10);
+    if (master.checked) postsState.selectedIds.add(id);
+    else postsState.selectedIds.delete(id);
+  });
+  updatePostsBulkBar();
+}
+
+function toggleSelectPostRow(cb) {
+  const id = parseInt(cb.value, 10);
+  if (cb.checked) postsState.selectedIds.add(id);
+  else postsState.selectedIds.delete(id);
+  updatePostsBulkBar();
+}
+
+function bulkMovePostsToTrash() {
+  const ids = Array.from(postsState.selectedIds);
+  if (!ids.length) return;
+  if (!confirm(`هل تريد نقل ${ids.length} مقال(ات) إلى سلة المهملات؟`)) return;
+  const fd = new FormData();
+  fd.append('ids', JSON.stringify(ids));
+  fetch('api.php?action=bulk_delete_posts', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (d.success) {
+        postsState.selectedIds.clear();
+        showToast(d.message || 'تم النقل إلى سلة المهملات');
+        renderPosts(document.getElementById('main-content'), postsState.page);
+      } else {
+        showToast(d.message || 'حدث خطأ', 'error');
+      }
+    });
+}
+
+function onPostsLiveSearch(val) {
+  postsState.search = val;
+  clearTimeout(postsSearchTimer);
+  postsSearchTimer = setTimeout(() => {
+    renderPosts(document.getElementById('main-content'), 1, true);
+  }, 280);
+}
+
+function renderPosts(container, page = 1, keepSearchFocus = false) {
+  postsState.page = page;
+  if (!keepSearchFocus) {
+    container.innerHTML = `
             <div class="card">
               <div class="loader-shimmer" style="width:40%; margin-bottom:16px;"></div>
               <div class="loader-shimmer" style="margin-bottom:10px;"></div>
               <div class="loader-shimmer" style="margin-bottom:10px;"></div>
             </div>`;
+  }
 
-  fetch(`api.php?action=list_posts&page=${page}&per_page=20`)
+  const params = new URLSearchParams({
+    action: 'list_posts',
+    page: String(page),
+    per_page: '20',
+    search: postsState.search,
+    status: postsState.status,
+    category_id: postsState.category_id
+  });
+
+  fetch(`api.php?${params.toString()}`)
     .then(r => r.json())
     .then(data => {
       if (!data.success) { container.innerHTML = `<div class="error-msg">${escapeHTML(data.message)}</div>`; return; }
       let rows = '';
+      const statusMap = { published: 'منشور', draft: 'مسودة', archived: 'مؤرشف' };
 
       data.posts.forEach(p => {
         const img = p.image
@@ -2177,16 +2260,20 @@ function renderPosts(container, page = 1) {
             : '');
 
         const scBadge = p.short_code
-          ? `<code style="background:var(--surface-2); padding:3px 8px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:700; color:var(--brand-600); letter-spacing:1px;">${p.short_code}</code>`
+          ? `<div style="display:inline-flex;align-items:center;gap:5px;">
+               <code style="background:var(--surface-2); padding:3px 8px; border-radius:6px; border:1px solid var(--border); font-size:12px; font-weight:700; color:var(--brand-600); letter-spacing:1px;">${escapeHTML(p.short_code)}</code>
+               <button type="button" class="act-btn" onclick="copyPostShortUrl('${escapeJS(p.short_code)}')" title="نسخ https://9sty.com/s/${escapeHTML(p.short_code)}"><i data-lucide="copy" style="width:13px;height:13px;"></i></button>
+             </div>`
           : `<span style="color:var(--text-faint); font-size:11px;">—</span>`;
 
-        const statusMap = { published: 'منشور', draft: 'مسودة', archived: 'مؤرشف' };
+        const checked = postsState.selectedIds.has(Number(p.id)) ? 'checked' : '';
 
         rows += `
                   <tr>
+                    <td><input type="checkbox" class="post-row-check" value="${p.id}" ${checked} onchange="toggleSelectPostRow(this)"></td>
                     <td style="color:var(--text-muted); font-weight:600;">#${p.id}</td>
                     <td>${img}</td>
-                    <td style="font-weight:600; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(p.title)}</td>
+                    <td style="font-weight:600; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(p.title)}</td>
                     <td>${scBadge}</td>
                     <td>${escapeHTML(p.category_name || 'عام')}</td>
                     <td><span class="badge ${p.status}">${statusMap[p.status] || p.status}</span></td>
@@ -2201,26 +2288,57 @@ function renderPosts(container, page = 1) {
                   </tr>`;
       });
 
+      const catOpts = (data.categories || []).map(c =>
+        `<option value="${c.id}" ${String(postsState.category_id) === String(c.id) ? 'selected' : ''}>${escapeHTML(c.name)}</option>`
+      ).join('');
+
       container.innerHTML = `
                 <div class="card">
-                  <div class="card-header">
+                  <div class="card-header" style="flex-wrap:wrap;gap:12px;">
                     <h2>الأخبار والمقالات <span style="color:var(--text-muted); font-size:13px; font-weight:600;">(${data.pagination.total})</span></h2>
-                    <button class="btn" onclick="urlNewPost()"><i data-lucide="plus"></i> خبر جديد</button>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <button type="button" id="posts-bulk-bar" class="btn btn-secondary" style="display:${postsState.selectedIds.size > 0 ? 'inline-flex' : 'none'};background:#fee2e2;color:#b91c1c;border-color:#fecaca;" onclick="bulkMovePostsToTrash()">
+                        <i data-lucide="trash-2"></i> نقل للسلة (<span id="posts-selected-count">${postsState.selectedIds.size}</span>)
+                      </button>
+                      <button class="btn" onclick="urlNewPost()"><i data-lucide="plus"></i> خبر جديد</button>
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+                    <input type="text" id="posts-live-search" class="form-control" style="flex:1;min-width:220px;" placeholder="بحث فوري بالعنوان أو الكود..." value="${escapeHTML(postsState.search)}" oninput="onPostsLiveSearch(this.value)">
+                    <select class="form-control" style="width:auto;min-width:140px;" onchange="postsState.status=this.value;renderPosts(document.getElementById('main-content'),1)">
+                      <option value="">كل الحالات</option>
+                      <option value="published" ${postsState.status === 'published' ? 'selected' : ''}>منشور</option>
+                      <option value="draft" ${postsState.status === 'draft' ? 'selected' : ''}>مسودة</option>
+                      <option value="archived" ${postsState.status === 'archived' ? 'selected' : ''}>مؤرشف</option>
+                    </select>
+                    <select class="form-control" style="width:auto;min-width:150px;" onchange="postsState.category_id=this.value;renderPosts(document.getElementById('main-content'),1)">
+                      <option value="">كل الأقسام</option>
+                      ${catOpts}
+                    </select>
                   </div>
                   <div class="table-responsive">
                     <table>
                       <thead><tr>
+                        <th style="width:34px;"><input type="checkbox" onclick="toggleSelectAllPosts(this)"></th>
                         <th>ID</th><th>الغلاف</th><th>العنوان</th><th>Short Code</th>
                         <th>القسم</th><th>الحالة</th><th>المشاهدات</th><th>إجراءات</th>
                       </tr></thead>
                       <tbody>
-                        ${rows || `<tr><td colspan="8"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد مقالات</p></div></td></tr>`}
+                        ${rows || `<tr><td colspan="9"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد مقالات</p></div></td></tr>`}
                       </tbody>
                     </table>
                   </div>
                   ${renderPagination(data.pagination)}
                 </div>`;
 
+      if (keepSearchFocus) {
+        const sInp = document.getElementById('posts-live-search');
+        if (sInp) {
+          sInp.focus();
+          const len = sInp.value.length;
+          sInp.setSelectionRange(len, len);
+        }
+      }
       refreshIcons();
       bindPagination(container, p => renderPosts(container, p));
     })

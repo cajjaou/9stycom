@@ -1619,26 +1619,50 @@ try {
             $page = max(1, (int) ($_GET['page'] ?? 1));
             $per_page = max(1, min(50, (int) ($_GET['per_page'] ?? 20)));
             $offset = ($page - 1) * $per_page;
+            $search = trim((string) ($_GET['search'] ?? ''));
+            $filterStatus = trim((string) ($_GET['status'] ?? ''));
+            $filterCat = (int) ($_GET['category_id'] ?? 0);
 
-            $total = (int) $pdo->query("SELECT COUNT(*) FROM news_posts WHERE deleted_at IS NULL AND (post_type = 'article' OR post_type IS NULL OR post_type = '')")->fetchColumn();
+            $where = ["p.deleted_at IS NULL", "(p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')"];
+            $params = [];
+
+            if ($search !== '') {
+                $where[] = "(p.title LIKE ? OR p.short_code LIKE ? OR p.slug LIKE ?)";
+                $like = '%' . $search . '%';
+                array_push($params, $like, $like, $like);
+            }
+            if ($filterStatus !== '' && in_array($filterStatus, ['published', 'draft', 'archived'], true)) {
+                $where[] = "p.status = ?";
+                $params[] = $filterStatus;
+            }
+            if ($filterCat > 0) {
+                $where[] = "p.category_id = ?";
+                $params[] = $filterCat;
+            }
+
+            $whereClause = implode(' AND ', $where);
+            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM news_posts p WHERE $whereClause");
+            $cntStmt->execute($params);
+            $total = (int) $cntStmt->fetchColumn();
             $total_pages = max(1, (int) ceil($total / $per_page));
 
             $stmt = $pdo->prepare("
-                SELECT p.id, p.title, p.status, p.views, p.created_at, p.image, p.short_code, p.slug, p.post_type,
+                SELECT p.id, p.title, p.status, p.views, p.created_at, p.image, p.short_code, p.slug, p.post_type, p.category_id,
                     c.name AS category_name
                 FROM news_posts p
                 LEFT JOIN news_categories c ON c.id = p.category_id
-                WHERE p.deleted_at IS NULL AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
+                WHERE $whereClause
                 ORDER BY p.id DESC
-                LIMIT :lim OFFSET :off
+                LIMIT $per_page OFFSET $offset
             ");
-            $stmt->bindValue(':lim', $per_page, PDO::PARAM_INT);
-            $stmt->bindValue(':off', $offset, PDO::PARAM_INT);
-            $stmt->execute();
+            $stmt->execute($params);
+
+            $categories = $pdo->query("SELECT id, name FROM news_categories WHERE deleted_at IS NULL ORDER BY id ASC")->fetchAll();
 
             echo json_encode([
                 'success' => true,
                 'posts' => $stmt->fetchAll(),
+                'categories' => $categories,
                 'pagination' => [
                     'page' => $page,
                     'per_page' => $per_page,
@@ -1733,6 +1757,20 @@ try {
             $stmt = $pdo->prepare("UPDATE news_posts SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL");
             $stmt->execute([$id]);
             echo json_encode(['success' => true, 'message' => 'تم نقل الخبر إلى سلة المهملات.']);
+            break;
+
+        case 'bulk_delete_posts':
+            $rawIds = $_POST['ids'] ?? '';
+            $decoded = is_array($rawIds) ? $rawIds : (json_decode((string) $rawIds, true) ?: explode(',', (string) $rawIds));
+            $ids = array_values(array_unique(array_filter(array_map('intval', (array) $decoded), fn($v) => $v > 0)));
+            if (empty($ids)) {
+                echo json_encode(['success' => false, 'message' => 'لم يتم تحديد أي مقال.']);
+                break;
+            }
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $pdo->prepare("UPDATE news_posts SET deleted_at = NOW() WHERE id IN ($placeholders) AND deleted_at IS NULL");
+            $stmt->execute($ids);
+            echo json_encode(['success' => true, 'message' => 'تم نقل ' . $stmt->rowCount() . ' مقال(ات) إلى سلة المهملات.']);
             break;
 
         // ================= SHORT POSTS CRUD (post_type = 'post') =================

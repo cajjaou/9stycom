@@ -11,8 +11,8 @@ RewriteRule ^post/([^/]+)/?$ /$1 [R=301,NE,L]
 # Sitemap XML redirection
 RewriteRule ^sitemap\.xml$ sitemap.php [L]
 
-# Redirect short links /s/code to share.php?c=code
-RewriteRule ^s/([^/]+)/?$ share.php?c=$1 [L,QSA]
+# Redirect short links /s/code and /share/code to share.php?c=code
+RewriteRule ^(?:s|share)/([^/]+)/?$ share.php?c=$1 [L,QSA]
 
 # Clean promo links (e.g., /go/JBpidXXXXX)
 RewriteRule ^go/JBpid([a-zA-Z0-9_-]+)/?$ go/promo.php?hash=$1 [L,QSA]
