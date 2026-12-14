@@ -250,6 +250,10 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
               <span class="nav-icon"><i data-lucide="messages-square"></i></span>
               <span>التعليقات</span>
             </a>
+            <a class="nav-item" id="menu-subscribers" onclick="loadSection('subscribers')">
+              <span class="nav-icon"><i data-lucide="mail"></i></span>
+              <span>المشتركون والبريد</span>
+            </a>
             <a class="nav-item" id="menu-users" onclick="loadSection('users')">
               <span class="nav-icon"><i data-lucide="users"></i></span>
               <span>المستخدمون</span>

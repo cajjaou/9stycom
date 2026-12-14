@@ -2574,6 +2574,10 @@ try {
                     'janabio_api_url' => $allSettings['janabio_api_url'] ?? '',
                     'janabio_api_key' => $allSettings['janabio_api_key'] ?? '',
                     'janabio_api_secret' => $allSettings['janabio_api_secret'] ?? '',
+                    'resend_api_key' => $allSettings['resend_api_key'] ?? '',
+                    'resend_from_email' => $allSettings['resend_from_email'] ?? '',
+                    'resend_from_name' => $allSettings['resend_from_name'] ?? '',
+                    'resend_comment_thankyou_enabled' => $allSettings['resend_comment_thankyou_enabled'] ?? '1',
                 ]
             ]);
             break;
@@ -2600,7 +2604,11 @@ try {
                 'site_logo',
                 'janabio_api_url',
                 'janabio_api_key',
-                'janabio_api_secret'
+                'janabio_api_secret',
+                'resend_api_key',
+                'resend_from_email',
+                'resend_from_name',
+                'resend_comment_thankyou_enabled'
             ];
             foreach ($keys as $k) {
                 if (isset($_POST[$k])) {
@@ -3079,6 +3087,130 @@ case 'empty_trash':
                 echo json_encode(['success' => false, 'message' => $e->getMessage()]);
             }
             break;
+
+        // ================= RESEND EMAIL & SUBSCRIBERS =================
+        case 'test_resend_email':
+            require_once __DIR__ . '/../email-helper.php';
+            $to = trim((string)($_POST['to'] ?? get_setting('contact_email', '')));
+            if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+                echo json_encode(['success' => false, 'message' => 'يرجى إدخال بريد إلكتروني صحيح للاختبار.']);
+                break;
+            }
+            $siteName = get_setting('site_name', '9sty.com');
+            $res = resend_send_email(
+                $pdo,
+                $to,
+                "رسالة اختبار من {$siteName} (Resend API)",
+                "<div dir=\"rtl\" style=\"font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;\"><div style=\"max-width:520px;margin:0 auto;background:#fff;padding:24px;border-radius:12px;border:1px solid #e2e8f0;\"><h2 style=\"color:#0d9488;margin-top:0;\">تم الربط بنجاح!</h2><p>هذه رسالة اختبار تؤكد أن إعدادات <strong>Resend API</strong> تعمل بشكل صحيح على موقع <strong>" . htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8') . "</strong>.</p></div></div>",
+                "تم الربط بنجاح! هذه رسالة اختبار من {$siteName}."
+            );
+            if ($res['success']) {
+                echo json_encode(['success' => true, 'message' => 'تم إرسال رسالة الاختبار بنجاح إلى ' . $to . ' (ID: ' . $res['id'] . ')']);
+            } else {
+                echo json_encode(['success' => false, 'message' => 'فشل الإرسال: ' . ($res['error'] ?? 'خطأ غير معروف')]);
+            }
+            break;
+
+        case 'get_email_subscribers':
+            require_once __DIR__ . '/../email-helper.php';
+            if ((int)($_GET['sync'] ?? 1) === 1) {
+                email_sync_from_comments($pdo);
+            }
+            $page = max(1, (int)($_GET['page'] ?? 1));
+            $perPage = max(1, min(100, (int)($_GET['per_page'] ?? 25)));
+            $offset = ($page - 1) * $perPage;
+            $search = trim((string)($_GET['search'] ?? ''));
+            $source = trim((string)($_GET['source'] ?? ''));
+            $status = trim((string)($_GET['status'] ?? ''));
+
+            $where = ['1=1'];
+            $params = [];
+            if ($search !== '') {
+                $where[] = '(s.email LIKE ? OR s.name LIKE ?)';
+                $like = '%' . $search . '%';
+                array_push($params, $like, $like);
+            }
+            if (in_array($source, ['subscribe', 'comment', 'both'], true)) {
+                $where[] = 's.source = ?';
+                $params[] = $source;
+            }
+            if (in_array($status, ['active', 'unsubscribed'], true)) {
+                $where[] = 's.status = ?';
+                $params[] = $status;
+            }
+
+            $wSql = implode(' AND ', $where);
+            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM email_subscribers s WHERE $wSql");
+            $cntStmt->execute($params);
+            $total = (int)$cntStmt->fetchColumn();
+
+            $stmt = $pdo->prepare("
+                SELECT s.id, s.email, s.name, s.source, s.post_id, s.status, s.created_at, p.title AS post_title
+                FROM email_subscribers s
+                LEFT JOIN news_posts p ON p.id = s.post_id
+                WHERE $wSql
+                ORDER BY s.id DESC
+                LIMIT $perPage OFFSET $offset
+            ");
+            $stmt->execute($params);
+
+            $stats = $pdo->query("
+                SELECT COUNT(*) AS total,
+                       SUM(CASE WHEN source = 'subscribe' THEN 1 ELSE 0 END) AS from_subscribe,
+                       SUM(CASE WHEN source = 'comment' THEN 1 ELSE 0 END) AS from_comment,
+                       SUM(CASE WHEN source = 'both' THEN 1 ELSE 0 END) AS from_both,
+                       SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_count
+                FROM email_subscribers
+            ")->fetch() ?: ['total' => 0, 'from_subscribe' => 0, 'from_comment' => 0, 'from_both' => 0, 'active_count' => 0];
+
+            echo json_encode([
+                'success' => true,
+                'subscribers' => $stmt->fetchAll(),
+                'stats' => $stats,
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'total_pages' => max(1, (int)ceil($total / $perPage))
+                ]
+            ]);
+            break;
+
+        case 'toggle_email_subscriber_status':
+            $id = (int)($_POST['id'] ?? 0);
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
+                break;
+            }
+            $pdo->prepare("UPDATE email_subscribers SET status = IF(status = 'active', 'unsubscribed', 'active') WHERE id = ?")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم تحديث حالة المشترك.']);
+            break;
+
+        case 'delete_email_subscriber':
+            $id = (int)($_POST['id'] ?? 0);
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
+                break;
+            }
+            $pdo->prepare("DELETE FROM email_subscribers WHERE id = ?")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم حذف البريد الإلكتروني بنجاح.']);
+            break;
+
+        case 'export_email_subscribers':
+            require_once __DIR__ . '/../email-helper.php';
+            email_sync_from_comments($pdo);
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="9sty-email-subscribers-' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['ID', 'Email', 'Name', 'Source', 'Status', 'Created At']);
+            $rows = $pdo->query("SELECT id, email, name, source, status, created_at FROM email_subscribers ORDER BY id DESC");
+            while ($r = $rows->fetch(PDO::FETCH_ASSOC)) {
+                fputcsv($out, [$r['id'], $r['email'], $r['name'], $r['source'], $r['status'], $r['created_at']]);
+            }
+            fclose($out);
+            exit;
+
         default:
             echo json_encode(['success' => false, 'message' => 'الطلب غير معروف.']);
             break;

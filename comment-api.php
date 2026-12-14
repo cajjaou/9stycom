@@ -23,6 +23,7 @@ set_exception_handler(function(Throwable $e) {
 
 require_once __DIR__ . '/errors.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/email-helper.php';
 
 // Handle load more comments (AJAX pagination: 10 comments per batch)
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['action'] === 'load_more') {
@@ -167,9 +168,10 @@ if (!hash_equals($expectedHash, $spamHash)) {
 $pdo = get_db();
 
 // Verify post exists
-$postCheck = $pdo->prepare("SELECT id FROM news_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+$postCheck = $pdo->prepare("SELECT id, title, slug FROM news_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
 $postCheck->execute([$postId]);
-if (!$postCheck->fetch()) {
+$postRow = $postCheck->fetch();
+if (!$postRow) {
     echo json_encode(['success' => false, 'message' => 'المقال غير موجود.']);
     exit;
 }
@@ -196,6 +198,36 @@ try {
     error_log('Comment insert failed: ' . $e->getMessage());
     echo json_encode(['success' => false, 'message' => 'حدث خطأ في قاعدة البيانات أثناء حفظ التعليق.']);
     exit;
+}
+
+// 3.5) Collect commenter email and send Resend thank-you email (non-blocking on failure)
+try {
+    $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+    $ipHash = $ip !== '' ? hash('sha256', $ip . '|9sty_email_sub') : null;
+    email_collect_subscriber($pdo, $email, $name, 'comment', $postId, $ipHash);
+
+    $cTimeStmt = $pdo->prepare("SELECT created_at FROM news_comments WHERE id = ? LIMIT 1");
+    $cTimeStmt->execute([$commentId]);
+    $createdAt = (string)($cTimeStmt->fetchColumn() ?: date('Y-m-d H:i:s'));
+
+    $siteUrl = rtrim(get_setting('site_url', 'https://9sty.com'), '/');
+    if ($siteUrl === '') {
+        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+        $host = $_SERVER['HTTP_HOST'] ?? '9sty.com';
+        $siteUrl = $scheme . '://' . $host;
+    }
+    $postUrl = $siteUrl . '/' . rawurlencode((string)$postRow['slug']);
+
+    resend_send_comment_thankyou($pdo, [
+        'name' => $name,
+        'email' => $email,
+        'comment' => $comment,
+        'created_at' => $createdAt,
+        'post_title' => (string)($postRow['title'] ?? ''),
+        'post_url' => $postUrl,
+    ]);
+} catch (Throwable $e) {
+    error_log('[comment-email-hook] ' . $e->getMessage());
 }
 
 // 4) Calculate nesting depth for styling

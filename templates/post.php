@@ -265,6 +265,23 @@ require __DIR__ . '/header.php';
 
     <?= render_adsense('article_bottom') ?>
 
+    <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+        <span style="font-size:20px;">📩</span>
+        <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--ink);">اشترك في النشرة البريدية</h3>
+      </div>
+      <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);line-height:1.6;">
+        توصّل بآخر الأخبار والمقالات الحصرية مباشرة إلى بريدك الإلكتروني.
+      </p>
+      <form class="email-subscribe-form" style="display:flex;gap:10px;flex-wrap:wrap;">
+        <input type="hidden" name="post_id" value="<?= (int)$article['id'] ?>">
+        <input type="text" name="name" placeholder="الاسم (اختياري)" style="flex:1;min-width:140px;font-family:'Cairo',sans-serif;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;background:#fff;color:var(--ink);">
+        <input type="email" name="email" placeholder="أدخل بريدك الإلكتروني..." required style="flex:2;min-width:210px;font-family:'Cairo',sans-serif;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;background:#fff;color:var(--ink);">
+        <button type="submit" style="background:var(--accent);color:#fff;border:none;padding:10px 22px;border-radius:8px;font-weight:700;font-size:14px;cursor:pointer;font-family:'Cairo',sans-serif;white-space:nowrap;">اشترك الآن</button>
+      </form>
+      <div class="email-subscribe-msg" style="display:none;margin-top:10px;font-size:13px;font-weight:700;"></div>
+    </div>
+
     <style>
       .reply-to-badge {
         background: var(--panel);
@@ -538,6 +555,58 @@ require __DIR__ . '/header.php';
                       console.error(err);
                       alert('حدث خطأ أثناء الاتصال بالخادم لجلب التعليقات.');
                   });
+          }
+      });
+
+      // Event delegation for dynamic Email Subscribe Forms
+      document.addEventListener('submit', function (e) {
+          if (e.target && e.target.classList.contains('email-subscribe-form')) {
+              e.preventDefault();
+              var form = e.target;
+              var box = form.closest('.email-subscribe-box');
+              var msgEl = box ? box.querySelector('.email-subscribe-msg') : null;
+              var btn = form.querySelector('button[type="submit"]');
+              var origText = btn.textContent;
+              var emailInp = form.querySelector('input[name="email"]');
+              var nameInp = form.querySelector('input[name="name"]');
+              var postIdInp = form.querySelector('input[name="post_id"]');
+
+              btn.disabled = true;
+              btn.textContent = 'جارٍ الاشتراك...';
+              if (msgEl) { msgEl.style.display = 'none'; }
+
+              fetch('/subscribe-api.php', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                      email: emailInp ? emailInp.value : '',
+                      name: nameInp ? nameInp.value : '',
+                      post_id: postIdInp ? postIdInp.value : 0
+                  })
+              })
+              .then(function (r) { return r.json(); })
+              .then(function (data) {
+                  btn.disabled = false;
+                  btn.textContent = origText;
+                  if (msgEl) {
+                      msgEl.style.display = 'block';
+                      msgEl.style.color = data.success ? '#0f766e' : '#dc2626';
+                      msgEl.textContent = data.message || (data.success ? 'تم الاشتراك بنجاح!' : 'حدث خطأ');
+                  }
+                  if (data.success && emailInp) {
+                      emailInp.value = '';
+                      if (nameInp) nameInp.value = '';
+                  }
+              })
+              .catch(function () {
+                  btn.disabled = false;
+                  btn.textContent = origText;
+                  if (msgEl) {
+                      msgEl.style.display = 'block';
+                      msgEl.style.color = '#dc2626';
+                      msgEl.textContent = 'حدث خطأ في الاتصال بالخادم.';
+                  }
+              });
           }
       });
       

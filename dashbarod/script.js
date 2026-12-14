@@ -177,6 +177,7 @@ function loadSection(name) {
     case 'adsense': renderAdsense(area); break;
     case 'banners': renderBanners(area); break;
     case 'comments': renderComments(area); break;
+    case 'subscribers': renderSubscribers(area); break;
     case 'users': renderUsers(area); break;
     case 'shortlinks': renderShortLinks(area); break;
     case 'shares': renderShares(area); break;
@@ -3677,6 +3678,37 @@ function renderSettings(container) {
           </div>
 
           <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
+            <i data-lucide="mail"></i> إعدادات البريد الإلكتروني (Resend API)
+          </h3>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px;">
+            <div class="form-group" style="grid-column:1/-1;">
+              <label>Resend API Key</label>
+              <input type="text" name="resend_api_key" class="form-control" value="${escapeHTML(s.resend_api_key || '')}" placeholder="re_xxxxxxxxxxxxxxxxx">
+            </div>
+            <div class="form-group">
+              <label>البريد المرسِل (From Email)</label>
+              <input type="email" name="resend_from_email" class="form-control" value="${escapeHTML(s.resend_from_email || '')}" placeholder="noreply@9sty.com">
+            </div>
+            <div class="form-group">
+              <label>اسم المرسِل (From Name)</label>
+              <input type="text" name="resend_from_name" class="form-control" value="${escapeHTML(s.resend_from_name || '')}" placeholder="أخبار المغرب - 9sty.com">
+            </div>
+            <div class="form-group">
+              <label>إرسال بريد شكر تلقائي عند التعليق</label>
+              <select name="resend_comment_thankyou_enabled" class="form-control">
+                <option value="1" ${(s.resend_comment_thankyou_enabled || '1') === '1' ? 'selected' : ''}>مفعّل (إرسال تلقائي)</option>
+                <option value="0" ${s.resend_comment_thankyou_enabled === '0' ? 'selected' : ''}>معطّل</option>
+              </select>
+            </div>
+            <div class="form-group" style="display:flex; align-items:flex-end; gap:8px;">
+              <input type="email" id="resend-test-email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="بريد للاختبار...">
+              <button type="button" class="btn btn-secondary" onclick="testResendEmail()" style="white-space:nowrap;">
+                <i data-lucide="send"></i> اختبار الإرسال
+              </button>
+            </div>
+          </div>
+
+          <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
             <i data-lucide="plug"></i> إعدادات JanaBio API
           </h3>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
@@ -3734,6 +3766,164 @@ function renderSettings(container) {
     container.innerHTML = `<div class="error-msg">تعذّر جلب الإعدادات</div>`;
   });
 }
+function testResendEmail() {
+  const inp = document.getElementById('resend-test-email');
+  const to = inp ? inp.value.trim() : '';
+  if (!to) {
+    showToast('يرجى إدخال بريد إلكتروني للاختبار', 'error');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('to', to);
+  fetch('api.php?action=test_resend_email', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => showToast(d.message || (d.success ? 'تم الإرسال' : 'فشل الإرسال'), d.success ? 'success' : 'error'))
+    .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+// ---------- Email Subscribers & Commenters ----------
+var subscribersState = { search: '', source: '', status: '', timer: null };
+
+function onSubscribersSearch(val) {
+  subscribersState.search = val;
+  clearTimeout(subscribersState.timer);
+  subscribersState.timer = setTimeout(() => {
+    renderSubscribers(document.getElementById('main-content'), 1, true);
+  }, 260);
+}
+
+function renderSubscribers(container, page = 1, keepSearchFocus = false) {
+  if (!keepSearchFocus) {
+    container.innerHTML = `<div class="card"><div class="loader-shimmer" style="height:100px;"></div></div>`;
+  }
+  const params = new URLSearchParams({
+    action: 'get_email_subscribers',
+    page: String(page),
+    per_page: '25',
+    sync: page === 1 && !keepSearchFocus ? '1' : '0',
+    search: subscribersState.search,
+    source: subscribersState.source,
+    status: subscribersState.status
+  });
+
+  fetch('api.php?' + params.toString())
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) {
+        container.innerHTML = `<div class="error-msg">${escapeHTML(data.message)}</div>`;
+        return;
+      }
+      const st = data.stats || {};
+      const sourceLabel = {
+        subscribe: '<span class="badge published">اشتراك مباشر</span>',
+        comment: '<span class="badge draft">من تعليق</span>',
+        both: '<span class="badge" style="background:#dbeafe;color:#1d4ed8;">تعليق + اشتراك</span>'
+      };
+      const statusLabel = {
+        active: '<span class="badge published">نشط</span>',
+        unsubscribed: '<span class="badge archived">ملغى</span>'
+      };
+
+      let rows = '';
+      (data.subscribers || []).forEach(sub => {
+        rows += `
+          <tr>
+            <td style="color:var(--text-muted); font-weight:600;">#${sub.id}</td>
+            <td style="font-weight:700; direction:ltr; text-align:right;">${escapeHTML(sub.email)}</td>
+            <td>${escapeHTML(sub.name || '—')}</td>
+            <td>${sourceLabel[sub.source] || escapeHTML(sub.source)}</td>
+            <td>${statusLabel[sub.status] || escapeHTML(sub.status)}</td>
+            <td style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(sub.post_title || '—')}</td>
+            <td style="color:var(--text-muted); font-size:12px;">${escapeHTML(sub.created_at || '')}</td>
+            <td>
+              <div style="display:flex; gap:6px;">
+                <button class="btn-icon" title="تغيير الحالة" onclick="toggleSubscriberStatus(${sub.id}, ${page})"><i data-lucide="refresh-cw"></i></button>
+                <button class="btn-icon danger" title="حذف" onclick="deleteSubscriber(${sub.id}, ${page})"><i data-lucide="trash-2"></i></button>
+              </div>
+            </td>
+          </tr>`;
+      });
+
+      container.innerHTML = `
+        <div class="stats-grid" style="margin-bottom:20px;">
+          <div class="stat-card"><div class="stat-label">إجمالي الإيميلات</div><div class="stat-value">${Number(st.total || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">اشتراكات مباشرة</div><div class="stat-value">${Number(st.from_subscribe || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">من التعليقات</div><div class="stat-value">${Number(st.from_comment || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">النشطون</div><div class="stat-value">${Number(st.active_count || 0).toLocaleString()}</div></div>
+        </div>
+        <div class="card">
+          <div class="card-header" style="flex-wrap:wrap; gap:12px;">
+            <h2>قاعدة بيانات البريد الإلكتروني <span style="color:var(--text-muted); font-size:13px;">(${data.pagination.total})</span></h2>
+            <a class="btn" href="api.php?action=export_email_subscribers" target="_blank">
+              <i data-lucide="download"></i> تصدير CSV
+            </a>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+            <input type="text" id="subscribers-search" class="form-control" style="flex:1; min-width:220px;" placeholder="بحث بالبريد أو الاسم..." value="${escapeHTML(subscribersState.search)}" oninput="onSubscribersSearch(this.value)">
+            <select class="form-control" style="width:auto; min-width:150px;" onchange="subscribersState.source=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
+              <option value="">كل المصادر</option>
+              <option value="subscribe" ${subscribersState.source === 'subscribe' ? 'selected' : ''}>اشتراك مباشر</option>
+              <option value="comment" ${subscribersState.source === 'comment' ? 'selected' : ''}>من تعليق</option>
+              <option value="both" ${subscribersState.source === 'both' ? 'selected' : ''}>تعليق + اشتراك</option>
+            </select>
+            <select class="form-control" style="width:auto; min-width:140px;" onchange="subscribersState.status=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
+              <option value="">كل الحالات</option>
+              <option value="active" ${subscribersState.status === 'active' ? 'selected' : ''}>نشط</option>
+              <option value="unsubscribed" ${subscribersState.status === 'unsubscribed' ? 'selected' : ''}>ملغى</option>
+            </select>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead><tr>
+                <th>ID</th><th>البريد الإلكتروني</th><th>الاسم</th><th>المصدر</th><th>الحالة</th><th>المقال</th><th>التاريخ</th><th>إجراءات</th>
+              </tr></thead>
+              <tbody>
+                ${rows || `<tr><td colspan="8"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد عناوين بريد إلكتروني بعد</p></div></td></tr>`}
+              </tbody>
+            </table>
+          </div>
+          ${renderPagination(data.pagination)}
+        </div>`;
+
+      if (keepSearchFocus) {
+        const sInp = document.getElementById('subscribers-search');
+        if (sInp) {
+          sInp.focus();
+          const len = sInp.value.length;
+          sInp.setSelectionRange(len, len);
+        }
+      }
+      refreshIcons();
+      bindPagination(container, p => renderSubscribers(container, p));
+    })
+    .catch(() => {
+      container.innerHTML = `<div class="error-msg">تعذّر جلب قائمة المشتركين</div>`;
+    });
+}
+
+function toggleSubscriberStatus(id, page) {
+  const fd = new FormData();
+  fd.append('id', String(id));
+  fetch('api.php?action=toggle_email_subscriber_status', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم التحديث', d.success ? 'success' : 'error');
+      if (d.success) renderSubscribers(document.getElementById('main-content'), page);
+    });
+}
+
+function deleteSubscriber(id, page) {
+  if (!confirm('هل تريد حذف هذا البريد الإلكتروني؟')) return;
+  const fd = new FormData();
+  fd.append('id', String(id));
+  fetch('api.php?action=delete_email_subscriber', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الحذف', d.success ? 'success' : 'error');
+      if (d.success) renderSubscribers(document.getElementById('main-content'), page);
+    });
+}
+
 function saveSettings(e) {
   e.preventDefault();
   const form = document.getElementById('form-settings');

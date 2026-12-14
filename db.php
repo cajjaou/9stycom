@@ -374,6 +374,23 @@ function get_db(): PDO
                   KEY `idx_push_active` (`is_active`)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `email_subscribers` (
+                  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                  `email` VARCHAR(190) NOT NULL,
+                  `name` VARCHAR(120) DEFAULT NULL,
+                  `source` ENUM('subscribe','comment','both') NOT NULL DEFAULT 'subscribe',
+                  `post_id` INT UNSIGNED DEFAULT NULL,
+                  `status` ENUM('active','unsubscribed') NOT NULL DEFAULT 'active',
+                  `ip_hash` CHAR(64) DEFAULT NULL,
+                  `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                  `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                  PRIMARY KEY (`id`),
+                  UNIQUE KEY `uq_email_sub` (`email`),
+                  KEY `idx_email_sub_source` (`source`),
+                  KEY `idx_email_sub_status` (`status`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
         } catch (PDOException $ex) {
         }
     }
