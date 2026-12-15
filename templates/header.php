@@ -224,6 +224,7 @@ if (!empty($ads)) {
 
   /* ---------- Layout ---------- */
   .wrap{max-width:1180px;margin:24px auto;padding:0 20px;display:grid;grid-template-columns:1fr 320px;gap:28px;}
+  @media (min-width:861px){.wrap > aside{position:sticky;top:20px;align-self:start;}}
   @media (max-width:860px){.wrap{grid-template-columns:1fr;}}
 
   /* ---------- Hero ---------- */
@@ -266,25 +267,31 @@ if (!empty($ads)) {
   .post-meta .price s{color:#aaa;font-weight:400;font-size:11px;margin-left:4px;}
   .post-meta .cta{color:var(--accent);font-weight:700;}
   .post-card.sponsored{border-color:var(--accent);}
+  .post-card.sponsored > a{display:flex;flex-direction:column;height:100%;}
+
+  /* ---------- AdSense Unit Wrapper (CLS-safe) ---------- */
+  .ad-unit-wrap{margin:20px 0;padding:8px 10px 10px;background:var(--panel);border:1px solid var(--line);border-radius:10px;text-align:center;overflow:hidden;width:100%;min-height:96px;}
+  .ad-unit-label{display:block;font-size:10px;font-weight:700;color:var(--ink-soft);letter-spacing:0.4px;margin-bottom:6px;opacity:0.75;}
 
   /* ---------- Skeleton (banners loading async) ---------- */
   .jb-slot{padding:0;}
-  .jb-skeleton{width:100%;aspect-ratio:1/1;background:linear-gradient(90deg, var(--shimmer-start) 25%, var(--shimmer-middle) 37%, var(--shimmer-end) 63%);background-size:400% 100%;animation:jb-shimmer 1.4s ease infinite;}
-  #jb-sidebar-promos .jb-skeleton{aspect-ratio:auto;height:64px;}
+  .jb-skeleton{width:100%;aspect-ratio:16/9;min-height:210px;background:linear-gradient(90deg, var(--shimmer-start) 25%, var(--shimmer-middle) 37%, var(--shimmer-end) 63%);background-size:400% 100%;animation:jb-shimmer 1.4s ease infinite;}
+  #jb-sidebar-promos .jb-skeleton{aspect-ratio:auto;min-height:0;height:64px;}
   @keyframes jb-shimmer{0%{background-position:100% 50%;}100%{background-position:0 50%;}}
   .jb-slot.jb-loaded{animation:jb-fade-in .35s ease;}
   @keyframes jb-fade-in{from{opacity:0; transform:translateY(4px);}to{opacity:1; transform:translateY(0);}}
 
   /* ---------- In-article banner (mstatel) ---------- */
-  .jb-inline{display:flex;align-items:center;gap:14px;background:var(--white);border:1px solid var(--line);border-right:4px solid var(--accent);border-radius:8px;padding:12px;margin:26px 0;}
-  .jb-inline img{width:76px;height:76px;object-fit:cover;border-radius:6px;flex-shrink:0;}
+  .jb-inline{display:flex;align-items:center;gap:14px;background:var(--white);border:1px solid var(--line);border-right:4px solid var(--accent);border-radius:10px;padding:14px;margin:26px 0;box-shadow:0 3px 12px rgba(0,0,0,.04);transition:transform .18s ease, box-shadow .18s ease;}
+  .jb-inline:hover{transform:translateY(-2px);box-shadow:0 8px 20px rgba(0,0,0,.08);}
+  .jb-inline img{width:80px;height:80px;object-fit:cover;border-radius:8px;flex-shrink:0;}
   .jb-inline .body{flex:1;min-width:0;}
-  .jb-inline .tag{font-size:10px;font-weight:700;color:var(--accent);margin-bottom:4px;display:block;}
-  .jb-inline h4{font-size:13.5px;margin:0 0 6px;line-height:1.5;}
-  .jb-inline .price{font-size:13px;font-weight:800;color:var(--accent);}
+  .jb-inline .tag{font-size:10px;font-weight:700;color:var(--accent);background:var(--panel);padding:2px 8px;border-radius:999px;margin-bottom:6px;display:inline-block;}
+  .jb-inline h4{font-size:14px;font-weight:700;margin:0 0 6px;line-height:1.5;}
+  .jb-inline .price{font-size:13.5px;font-weight:800;color:var(--accent);}
   .jb-inline .price s{color:#aaa;font-weight:400;font-size:11px;margin-left:4px;}
-  .jb-inline .cta{font-size:12px;font-weight:700;color:var(--accent);white-space:nowrap;}
-  .jb-skeleton-inline{width:100%;height:100px;border-radius:8px;background:linear-gradient(90deg,var(--shimmer-start) 25%,var(--shimmer-middle) 37%,var(--shimmer-end) 63%);background-size:400% 100%;animation:jb-shimmer 1.4s ease infinite;}
+  .jb-inline .cta{font-size:12px;font-weight:700;color:#fff;background:var(--accent);padding:8px 14px;border-radius:8px;white-space:nowrap;flex-shrink:0;}
+  .jb-skeleton-inline{width:100%;height:104px;border-radius:10px;background:linear-gradient(90deg,var(--shimmer-start) 25%,var(--shimmer-middle) 37%,var(--shimmer-end) 63%);background-size:400% 100%;animation:jb-shimmer 1.4s ease infinite;}
   .jb-inline.jb-loaded{animation:jb-fade-in .35s ease;}
 
   /* ---------- Article ---------- */

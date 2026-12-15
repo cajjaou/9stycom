@@ -605,7 +605,7 @@ function render_adsense(string $slotName): string
 {
     $ads = get_adsense_ads();
     if (!isset($ads[$slotName]) || !$ads[$slotName]['is_active']) {
-        return '<div class="ad-slot" style="background:#f1ece1;border:1px dashed #cfc7b8;border-radius:6px;display:flex;align-items:center;justify-content:center;color:#a29c8c;font-size:12px;padding:40px 10px;margin-bottom:20px; font-family:\'Cairo\',sans-serif;">AdSense Slot: ' . htmlspecialchars($slotName) . '</div>';
+        return '';
     }
     
     $ad = $ads[$slotName];
@@ -613,7 +613,8 @@ function render_adsense(string $slotName): string
     // Render custom tag if set
     if (!empty($ad['code'])) {
         return '
-        <div class="custom-ad-slot-container" style="margin-bottom: 20px; text-align: center; overflow: hidden; width: 100%;">
+        <div class="ad-unit-wrap custom-ad-slot-container">
+            <span class="ad-unit-label">إعلان</span>
             ' . $ad['code'] . '
         </div>';
     }
@@ -623,7 +624,8 @@ function render_adsense(string $slotName): string
     $format = htmlspecialchars($ad['ad_format']);
     
     return '
-    <div class="adsense-slot-container" style="margin-bottom: 20px; text-align: center; overflow: hidden; width: 100%;">
+    <div class="ad-unit-wrap adsense-slot-container">
+        <span class="ad-unit-label">إعلان</span>
         <ins class="adsbygoogle"
              style="display:block"
              data-ad-client="' . $client . '"

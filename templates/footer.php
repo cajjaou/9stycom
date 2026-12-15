@@ -91,9 +91,9 @@ document.addEventListener('DOMContentLoaded', function () {
         slots.forEach(function (slot, i) {
             var p = pickProduct(products, i + 3);
             slot.innerHTML =
-                '<a href="' + trackUrl(p.id) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + p.id + '" style="display:flex;gap:10px;">' +
-                '  <img src="' + p.image + '" alt="" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';" style="width:64px;height:64px;object-fit:cover;border-radius:4px;flex-shrink:0;">' +
-                '  <div>' +
+                '<a href="' + trackUrl(p.id) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + p.id + '" style="display:flex;gap:10px;width:100%;align-items:center;">' +
+                '  <img src="' + p.image + '" alt="" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';" style="width:64px;height:64px;object-fit:cover;border-radius:6px;flex-shrink:0;">' +
+                '  <div style="min-width:0;flex:1;">' +
                 '    <h4>' + p.name + '</h4>' +
                 '    <span class="price">' + priceHtml(p) + '</span>' +
                 '  </div>' +

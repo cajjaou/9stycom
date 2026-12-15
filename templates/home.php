@@ -58,6 +58,8 @@ require __DIR__ . '/header.php';
     </div>
     <?php endif; ?>
 
+    <?= render_adsense('home_top') ?>
+
     <!-- FEED -->
     <h1 class="feed-title">أحدث الأخبار</h1>
     <div class="feed">

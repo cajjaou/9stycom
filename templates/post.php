@@ -92,14 +92,25 @@ $trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='publis
  * refresh ghadi ybddel l blasa.
  */
 $totalParagraphs = count($paragraphs);
+$midIdx = (int)floor($totalParagraphs / 2);
 $bannerAfter = [];
-if ($totalParagraphs >= 3) {
-    $bannerAfter[] = rand(1, max(1, $totalParagraphs - 2));
+$candidates = [];
+for ($pIdx = 1; $pIdx < $totalParagraphs - 1; $pIdx++) {
+    if (abs($pIdx - $midIdx) >= 2) {
+        $candidates[] = $pIdx;
+    }
 }
-if ($totalParagraphs >= 5) {
-    $second = rand($bannerAfter[0] + 2, $totalParagraphs - 1);
-    if ($second !== $bannerAfter[0]) {
-        $bannerAfter[] = $second;
+if (!empty($candidates)) {
+    $first = $candidates[array_rand($candidates)];
+    $bannerAfter[] = $first;
+    $secondPool = array_values(array_filter($candidates, fn($c) => abs($c - $first) >= 2));
+    if (!empty($secondPool) && $totalParagraphs >= 6) {
+        $bannerAfter[] = $secondPool[array_rand($secondPool)];
+    }
+} elseif ($totalParagraphs >= 3) {
+    $fallbackIdx = ($midIdx > 1) ? 1 : ($totalParagraphs - 1);
+    if ($fallbackIdx !== $midIdx) {
+        $bannerAfter[] = $fallbackIdx;
     }
 }
 
@@ -734,6 +745,16 @@ require __DIR__ . '/header.php';
         </div>
       <?php endforeach; ?>
     </div>
+
+    <div class="sidebar-block">
+      <p class="sidebar-title"><i data-lucide="sparkles"></i> عروض JanaBio</p>
+      <div id="jb-sidebar-promos">
+        <?php for ($i = 0; $i < 3; $i++): ?>
+          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>"><div class="jb-skeleton" style="width:64px;height:64px;border-radius:4px;flex-shrink:0;"></div></div>
+        <?php endfor; ?>
+      </div>
+    </div>
+
     <?= render_adsense('sidebar_bottom') ?>
   </aside>
 

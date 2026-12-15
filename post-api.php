@@ -67,14 +67,25 @@ try {
 $paragraphs = preg_split('/\r\n|\r|\n/', trim(strip_tags($article['content'], '<h2><h3><h4><h5><h6><a><ul><li><ol><p><br><strong><b><i><em><u><blockquote><code><pre><hr>')));
 $paragraphs = array_values(array_filter(array_map('trim', $paragraphs)));
 $totalParagraphs = count($paragraphs);
+$midIdx = (int)floor($totalParagraphs / 2);
 $bannerAfter = [];
-if ($totalParagraphs >= 3) {
-    $bannerAfter[] = rand(1, max(1, $totalParagraphs - 2));
+$candidates = [];
+for ($pIdx = 1; $pIdx < $totalParagraphs - 1; $pIdx++) {
+    if (abs($pIdx - $midIdx) >= 2) {
+        $candidates[] = $pIdx;
+    }
 }
-if ($totalParagraphs >= 5) {
-    $second = rand($bannerAfter[0] + 2, $totalParagraphs - 1);
-    if ($second !== $bannerAfter[0]) {
-        $bannerAfter[] = $second;
+if (!empty($candidates)) {
+    $first = $candidates[array_rand($candidates)];
+    $bannerAfter[] = $first;
+    $secondPool = array_values(array_filter($candidates, fn($c) => abs($c - $first) >= 2));
+    if (!empty($secondPool) && $totalParagraphs >= 6) {
+        $bannerAfter[] = $secondPool[array_rand($secondPool)];
+    }
+} elseif ($totalParagraphs >= 3) {
+    $fallbackIdx = ($midIdx > 1) ? 1 : ($totalParagraphs - 1);
+    if ($fallbackIdx !== $midIdx) {
+        $bannerAfter[] = $fallbackIdx;
     }
 }
 
@@ -257,6 +268,23 @@ ob_start();
     </div>
 
     <?= render_adsense('article_bottom') ?>
+
+    <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
+        <span style="font-size:20px;">📩</span>
+        <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--ink);">اشترك في النشرة البريدية</h3>
+      </div>
+      <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);line-height:1.6;">
+        توصّل بآخر الأخبار والمقالات الحصرية مباشرة إلى بريدك الإلكتروني.
+      </p>
+      <form class="email-subscribe-form" style="display:flex;gap:10px;flex-wrap:wrap;">
+        <input type="hidden" name="post_id" value="<?= (int)$article['id'] ?>">
+        <input type="text" name="name" placeholder="الاسم (اختياري)" style="flex:1;min-width:140px;font-family:'Cairo',sans-serif;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;background:#fff;color:var(--ink);">
+        <input type="email" name="email" placeholder="أدخل بريدك الإلكتروني..." required style="flex:2;min-width:210px;font-family:'Cairo',sans-serif;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;background:#fff;color:var(--ink);">
+        <button type="submit" style="background:var(--accent);color:#fff;border:none;padding:10px 22px;border-radius:8px;font-weight:700;font-size:14px;cursor:pointer;font-family:'Cairo',sans-serif;white-space:nowrap;">اشترك الآن</button>
+      </form>
+      <div class="email-subscribe-msg" style="display:none;margin-top:10px;font-size:13px;font-weight:700;"></div>
+    </div>
 
     <div class="comments-section">
       <p class="comments-title">💬 التعليقات (<span id="comments-count"><?= $commentsCount ?></span>)</p>
