@@ -3680,6 +3680,12 @@ function renderSettings(container) {
           <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
             <i data-lucide="mail"></i> إعدادات البريد الإلكتروني (Resend API)
           </h3>
+          <div id="resend-status-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2); margin-bottom:14px; font-size:13px;">
+            <span id="resend-status-text" style="color:var(--text-muted);">جارٍ فحص حالة Resend API...</span>
+            <button type="button" class="btn btn-secondary" onclick="checkResendStatus()" style="padding:6px 12px; font-size:12px; white-space:nowrap;">
+              <i data-lucide="activity"></i> فحص الحالة الآن
+            </button>
+          </div>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px;">
             <div class="form-group" style="grid-column:1/-1;">
               <label>Resend API Key</label>
@@ -3762,10 +3768,38 @@ function renderSettings(container) {
 
     refreshIcons();
     bindColorPickers();
+    checkResendStatus();
   }).catch(() => {
     container.innerHTML = `<div class="error-msg">تعذّر جلب الإعدادات</div>`;
   });
 }
+function checkResendStatus() {
+  const box = document.getElementById('resend-status-box');
+  const txt = document.getElementById('resend-status-text');
+  if (!box || !txt) return;
+  txt.textContent = 'جارٍ التحقق من اتصال Resend API...';
+  txt.style.color = 'var(--text-muted)';
+  fetch('api.php?action=check_resend_status')
+    .then(r => r.json())
+    .then(d => {
+      if (d.ok) {
+        box.style.borderColor = '#99f6e4';
+        box.style.background = '#f0fdfa';
+        txt.style.color = '#0f766e';
+        txt.innerHTML = '✅ ' + escapeHTML(d.message || 'Resend API يعمل بنجاح');
+      } else {
+        box.style.borderColor = '#fecaca';
+        box.style.background = '#fef2f2';
+        txt.style.color = '#b91c1c';
+        txt.innerHTML = '⚠️ ' + escapeHTML(d.message || 'Resend API غير جاهز');
+      }
+    })
+    .catch(() => {
+      txt.style.color = '#b91c1c';
+      txt.textContent = '⚠️ تعذّر فحص حالة Resend API';
+    });
+}
+
 function testResendEmail() {
   const inp = document.getElementById('resend-test-email');
   const to = inp ? inp.value.trim() : '';
@@ -4398,6 +4432,14 @@ function loadPostEditor(id) {
           <div class="form-group">
             <label for="post-category" class="editor-label">تصنيف المقال (القسم) <span class="required-star">*</span></label>
             <select name="category_id" id="post-category" form="form-post-full" class="form-control" required></select>
+          </div>
+
+          <div class="form-group">
+            <label for="post-notify-email" class="editor-label">إشعار المشتركين عبر البريد (Resend)</label>
+            <select name="notify_email_subscribers" id="post-notify-email" form="form-post-full" class="form-control">
+              <option value="0">لا — لا ترسل إشعاراً بريدياً</option>
+              <option value="1">نعم — أرسل المقال للمشتركين النشطين</option>
+            </select>
           </div>
 
           <div class="meta-actions">

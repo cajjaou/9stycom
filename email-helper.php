@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 /**
- * email-helper.php — Resend API email sender and email subscriber collection helpers.
+ * email-helper.php — Resend API email sender, status checker, branded templates,
+ * and email subscriber collection/notification helpers.
  */
 
 function email_get_settings_map(PDO $pdo): array
@@ -19,7 +20,13 @@ function email_get_settings_map(PDO $pdo): array
         'resend_comment_thankyou_enabled',
         'site_name',
         'site_url',
+        'site_logo',
         'contact_email',
+        'color_sidebar_bg',
+        'color_brand',
+        'color_brand_600',
+        'color_bg',
+        'color_text',
     ];
 
     $cache = array_fill_keys($keys, '');
@@ -35,6 +42,145 @@ function email_get_settings_map(PDO $pdo): array
     }
 
     return $cache;
+}
+
+/**
+ * Resolve absolute URL for assets/posts.
+ */
+function email_abs_url(string $path, string $siteUrl): string
+{
+    $path = trim($path);
+    if ($path === '') {
+        return '';
+    }
+    if (preg_match('#^https?://#i', $path)) {
+        return $path;
+    }
+    return rtrim($siteUrl, '/') . '/' . ltrim($path, '/');
+}
+
+/**
+ * Render unified HTML email matching the site & dashboard Dark Navy + Gold theme.
+ */
+function email_render_branded_layout(PDO $pdo, array $opts): string
+{
+    $cfg = email_get_settings_map($pdo);
+    $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
+    $siteUrl = $cfg['site_url'] !== '' ? rtrim($cfg['site_url'], '/') : 'https://9sty.com';
+    $siteLogo = $cfg['site_logo'] !== '' ? email_abs_url($cfg['site_logo'], $siteUrl) : '';
+
+    // Match site/dashboard palette (Dark Navy + Gold/Yellow + Ice-white)
+    $navy = $cfg['color_sidebar_bg'] !== '' ? $cfg['color_sidebar_bg'] : '#1B3651';
+    $gold = $cfg['color_brand'] !== '' ? $cfg['color_brand'] : '#f1d025';
+    $paper = $cfg['color_bg'] !== '' ? $cfg['color_bg'] : '#F0F4F6';
+    $ink = $cfg['color_text'] !== '' ? $cfg['color_text'] : '#1B3651';
+
+    $heading = htmlspecialchars((string)($opts['heading'] ?? $siteName), ENT_QUOTES, 'UTF-8');
+    $subheading = htmlspecialchars((string)($opts['subheading'] ?? $siteName), ENT_QUOTES, 'UTF-8');
+    $bodyHtml = (string)($opts['body_html'] ?? '');
+    $ctaText = trim((string)($opts['cta_text'] ?? ''));
+    $ctaUrl = trim((string)($opts['cta_url'] ?? ''));
+
+    $safeSiteName = htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8');
+    $safeSiteUrl = htmlspecialchars($siteUrl, ENT_QUOTES, 'UTF-8');
+    $logoHtml = $siteLogo !== ''
+        ? '<img src="' . htmlspecialchars($siteLogo, ENT_QUOTES, 'UTF-8') . '" alt="' . $safeSiteName . '" style="max-height:38px;max-width:160px;display:block;margin:0 auto 10px;">'
+        : '';
+
+    $ctaHtml = '';
+    if ($ctaText !== '' && $ctaUrl !== '') {
+        $safeCtaText = htmlspecialchars($ctaText, ENT_QUOTES, 'UTF-8');
+        $safeCtaUrl = htmlspecialchars($ctaUrl, ENT_QUOTES, 'UTF-8');
+        $ctaHtml = <<<HTML
+      <div style="margin-top:24px;text-align:center;">
+        <a href="{$safeCtaUrl}" style="display:inline-block;background:{$navy};color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:10px;font-size:14px;font-weight:700;border-bottom:3px solid {$gold};">
+          {$safeCtaText}
+        </a>
+      </div>
+HTML;
+    }
+
+    return <<<HTML
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:24px 12px;background:{$paper};font-family:'Cairo',Tahoma,Arial,sans-serif;direction:rtl;text-align:right;color:{$ink};">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #C2D7DE;border-radius:16px;overflow:hidden;box-shadow:0 6px 24px rgba(27,54,81,0.08);">
+    <div style="background:{$navy};color:#ffffff;padding:22px 24px;border-bottom:4px solid {$gold};text-align:center;">
+      {$logoHtml}
+      <h1 style="margin:0;font-size:20px;font-weight:800;color:#ffffff;">{$heading}</h1>
+      <p style="margin:6px 0 0;font-size:12.5px;color:#C2D7DE;">{$subheading}</p>
+    </div>
+    <div style="padding:26px 24px;font-size:15px;line-height:1.8;color:{$ink};">
+      {$bodyHtml}
+      {$ctaHtml}
+    </div>
+    <div style="background:#E5ECF0;padding:14px 24px;font-size:12px;color:#556b86;border-top:1px solid #C2D7DE;text-align:center;">
+      تم إرسال هذه الرسالة من <a href="{$safeSiteUrl}" style="color:{$navy};font-weight:700;text-decoration:none;">{$safeSiteName}</a>
+    </div>
+  </div>
+</body>
+</html>
+HTML;
+}
+
+/**
+ * Verify Resend API key & configuration status before sending.
+ */
+function resend_check_status(PDO $pdo): array
+{
+    $cfg = email_get_settings_map($pdo);
+    $apiKey = $cfg['resend_api_key'];
+    $fromEmail = $cfg['resend_from_email'];
+
+    if ($apiKey === '') {
+        return ['ok' => false, 'configured' => false, 'message' => 'مفتاح Resend API غير مضبوط بعد.'];
+    }
+    if ($fromEmail === '') {
+        return ['ok' => false, 'configured' => false, 'message' => 'البريد المرسِل (From Email) غير مضبوط.'];
+    }
+    if (!function_exists('curl_init')) {
+        return ['ok' => false, 'configured' => true, 'message' => 'امتداد cURL غير متوفر في الخادم.'];
+    }
+
+    $ch = curl_init('https://api.resend.com/domains');
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_HTTPHEADER => [
+            'Authorization: Bearer ' . $apiKey,
+        ],
+    ]);
+    $body = curl_exec($ch);
+    $err = curl_error($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($body === false) {
+        return ['ok' => false, 'configured' => true, 'message' => 'تعذّر الاتصال بـ Resend: ' . $err];
+    }
+
+    $decoded = json_decode((string)$body, true);
+    if ($code >= 200 && $code < 300) {
+        $domains = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+        $verified = 0;
+        foreach ($domains as $d) {
+            if (($d['status'] ?? '') === 'verified') {
+                $verified++;
+            }
+        }
+        return [
+            'ok' => true,
+            'configured' => true,
+            'domains_count' => count($domains),
+            'verified_domains' => $verified,
+            'message' => 'Resend API متصل ويعمل بنجاح (نطاقات موثقة: ' . $verified . '/' . count($domains) . ').',
+        ];
+    }
+
+    $msg = is_array($decoded) && !empty($decoded['message']) ? (string)$decoded['message'] : ('HTTP ' . $code);
+    return ['ok' => false, 'configured' => true, 'message' => 'فشل التحقق من Resend API: ' . $msg];
 }
 
 /**
@@ -127,6 +273,8 @@ function resend_send_comment_thankyou(PDO $pdo, array $data): array
     $postUrl = trim((string)($data['post_url'] ?? ''));
     $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
     $siteUrl = $cfg['site_url'] !== '' ? rtrim($cfg['site_url'], '/') : 'https://9sty.com';
+    $navy = $cfg['color_sidebar_bg'] !== '' ? $cfg['color_sidebar_bg'] : '#1B3651';
+    $gold = $cfg['color_brand'] !== '' ? $cfg['color_brand'] : '#f1d025';
 
     $formattedDate = $createdAt;
     $ts = strtotime($createdAt);
@@ -134,65 +282,187 @@ function resend_send_comment_thankyou(PDO $pdo, array $data): array
         $formattedDate = date('Y-m-d | H:i', $ts);
     }
 
-    $safeName = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
     $safeComment = nl2br(htmlspecialchars($comment, ENT_QUOTES, 'UTF-8'));
     $safeDate = htmlspecialchars($formattedDate, ENT_QUOTES, 'UTF-8');
-    $safeSite = htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8');
     $safeTitle = htmlspecialchars($postTitle, ENT_QUOTES, 'UTF-8');
-    $safeUrl = htmlspecialchars($postUrl !== '' ? $postUrl : $siteUrl, ENT_QUOTES, 'UTF-8');
+    $targetUrl = $postUrl !== '' ? $postUrl : $siteUrl;
+    $safeUrl = htmlspecialchars($targetUrl, ENT_QUOTES, 'UTF-8');
 
-    $subject = "شكراً على تعليقك في {$siteName}";
-    if ($postTitle !== '') {
-        $subject = "شكراً على تعليقك على: {$postTitle}";
-    }
+    $subject = $postTitle !== ''
+        ? "شكراً على تعليقك على: {$postTitle}"
+        : "شكراً على تعليقك في {$siteName}";
 
     $articleBlock = $postTitle !== ''
-        ? "<p style=\"margin:0 0 14px;color:#475569;font-size:14px;\">المقال: <a href=\"{$safeUrl}\" style=\"color:#0d9488;font-weight:700;text-decoration:none;\">{$safeTitle}</a></p>"
+        ? "<p style=\"margin:0 0 14px;color:#556b86;font-size:14px;\">المقال: <a href=\"{$safeUrl}\" style=\"color:{$navy};font-weight:700;text-decoration:none;\">{$safeTitle}</a></p>"
         : '';
 
-    $html = <<<HTML
-<!DOCTYPE html>
-<html lang="ar" dir="rtl">
-<head><meta charset="UTF-8"></head>
-<body style="margin:0;padding:24px;background:#f8fafc;font-family:Tahoma,Arial,sans-serif;direction:rtl;text-align:right;color:#0f172a;">
-  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
-    <div style="background:#0d9488;color:#ffffff;padding:20px 24px;">
-      <h1 style="margin:0;font-size:20px;">شكراً لك، {$safeName}!</h1>
-      <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">{$safeSite}</p>
-    </div>
-    <div style="padding:24px;">
-      <p style="margin:0 0 16px;font-size:15px;line-height:1.7;">
-        نشكرك جزيل الشكر على مشاركتك وكتابة تعليقك. تم نشر تعليقك بنجاح!
+    $bodyHtml = <<<HTML
+      <p style="margin:0 0 14px;">
+        نشكرك جزيل الشكر على مشاركتك وتفاعلك معنا. تم نشر تعليقك بنجاح!
       </p>
       {$articleBlock}
-      <div style="background:#f1f5f9;border-right:4px solid #0d9488;border-radius:8px;padding:16px;margin:16px 0;">
-        <div style="font-size:12px;color:#64748b;margin-bottom:8px;">
+      <div style="background:#F0F4F6;border-right:4px solid {$gold};border-radius:10px;padding:16px;margin:16px 0;">
+        <div style="font-size:12px;color:#556b86;margin-bottom:8px;">
           <strong>نص التعليق:</strong>
         </div>
-        <div style="font-size:14px;line-height:1.8;color:#1e293b;">
+        <div style="font-size:14.5px;line-height:1.8;color:{$navy};">
           {$safeComment}
         </div>
-        <div style="margin-top:12px;padding-top:10px;border-top:1px solid #cbd5e1;font-size:12px;color:#64748b;">
-          تاريخ ووقت النشر: <strong style="color:#0f172a;">{$safeDate}</strong>
+        <div style="margin-top:12px;padding-top:10px;border-top:1px solid #C2D7DE;font-size:12px;color:#556b86;">
+          تاريخ ووقت النشر: <strong style="color:{$navy};">{$safeDate}</strong>
         </div>
       </div>
-      <div style="margin-top:22px;text-align:center;">
-        <a href="{$safeUrl}" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:10px 24px;border-radius:8px;font-size:14px;font-weight:700;">
-          العودة إلى المقال
-        </a>
-      </div>
-    </div>
-    <div style="background:#f8fafc;padding:14px 24px;font-size:12px;color:#64748b;border-top:1px solid #e2e8f0;text-align:center;">
-      تم إرسال هذه الرسالة تلقائياً من {$safeSite}
-    </div>
-  </div>
-</body>
-</html>
 HTML;
 
-    $text = "شكراً لك {$name}!\nتم نشر تعليقك بنجاح بتاريخ: {$formattedDate}\n\nتعليقك:\n{$comment}\n\nرابط المقال: " . ($postUrl !== '' ? $postUrl : $siteUrl);
+    $html = email_render_branded_layout($pdo, [
+        'heading' => "شكراً لك، {$name}!",
+        'subheading' => $siteName,
+        'body_html' => $bodyHtml,
+        'cta_text' => 'العودة إلى المقال',
+        'cta_url' => $targetUrl,
+    ]);
+
+    $text = "شكراً لك {$name}!\nتم نشر تعليقك بنجاح بتاريخ: {$formattedDate}\n\nتعليقك:\n{$comment}\n\nرابط المقال: {$targetUrl}";
 
     return resend_send_email($pdo, $email, $subject, $html, $text);
+}
+
+/**
+ * Send a thank-you / welcome email when a user subscribes via email.
+ */
+function resend_send_subscribe_thankyou(PDO $pdo, array $data): array
+{
+    $cfg = email_get_settings_map($pdo);
+    if ($cfg['resend_api_key'] === '') {
+        return ['success' => false, 'skipped' => true, 'error' => 'Resend API key not configured.'];
+    }
+
+    $email = trim((string)($data['email'] ?? ''));
+    $name = trim((string)($data['name'] ?? ''));
+    $greeting = $name !== '' ? "أهلاً بك، {$name}!" : 'شكراً لاشتراكك معنا!';
+    $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
+    $siteUrl = $cfg['site_url'] !== '' ? rtrim($cfg['site_url'], '/') : 'https://9sty.com';
+    $gold = $cfg['color_brand'] !== '' ? $cfg['color_brand'] : '#f1d025';
+    $navy = $cfg['color_sidebar_bg'] !== '' ? $cfg['color_sidebar_bg'] : '#1B3651';
+
+    $subject = "شكراً لاشتراكك في {$siteName}";
+    $bodyHtml = <<<HTML
+      <p style="margin:0 0 14px;">
+        نشكرك على اشتراكك في النشرة البريدية لـ <strong>{$siteName}</strong>.
+      </p>
+      <div style="background:#F0F4F6;border-right:4px solid {$gold};border-radius:10px;padding:16px;margin:16px 0;color:{$navy};font-size:14px;line-height:1.8;">
+        ستتوصل من الآن فصاعداً بأهم الأخبار والمقالات الجديدة مباشرة في بريدك الإلكتروني فور نشرها.
+      </div>
+HTML;
+
+    $html = email_render_branded_layout($pdo, [
+        'heading' => $greeting,
+        'subheading' => $siteName,
+        'body_html' => $bodyHtml,
+        'cta_text' => 'تصفح أحدث الأخبار',
+        'cta_url' => $siteUrl,
+    ]);
+
+    $text = "{$greeting}\nنشكرك على اشتراكك في النشرة البريدية لـ {$siteName}.\n{$siteUrl}";
+
+    return resend_send_email($pdo, $email, $subject, $html, $text);
+}
+
+/**
+ * Send a newly published post notification email to all active email subscribers.
+ */
+function resend_send_new_post_to_subscribers(PDO $pdo, array $post): array
+{
+    $cfg = email_get_settings_map($pdo);
+    $apiKey = $cfg['resend_api_key'];
+    if ($apiKey === '') {
+        return ['success' => false, 'sent' => 0, 'error' => 'مفتاح Resend API غير مضبوط.'];
+    }
+    if (!function_exists('curl_init')) {
+        return ['success' => false, 'sent' => 0, 'error' => 'امتداد cURL غير متوفر.'];
+    }
+
+    $emails = $pdo->query("SELECT email FROM email_subscribers WHERE status = 'active' AND email != ''")->fetchAll(PDO::FETCH_COLUMN);
+    $emails = array_values(array_unique(array_filter(array_map(fn($e) => strtolower(trim((string)$e)), $emails), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))));
+    if (empty($emails)) {
+        return ['success' => true, 'sent' => 0, 'message' => 'لا يوجد مشتركون نشطون حالياً.'];
+    }
+
+    $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
+    $siteUrl = $cfg['site_url'] !== '' ? rtrim($cfg['site_url'], '/') : 'https://9sty.com';
+    $fromEmail = $cfg['resend_from_email'] !== '' ? $cfg['resend_from_email'] : ($cfg['contact_email'] !== '' ? $cfg['contact_email'] : 'onboarding@resend.dev');
+    $fromName = $cfg['resend_from_name'] !== '' ? $cfg['resend_from_name'] : $siteName;
+    $from = $fromName !== '' ? sprintf('%s <%s>', $fromName, $fromEmail) : $fromEmail;
+
+    $title = trim((string)($post['title'] ?? 'مقال جديد'));
+    $slug = trim((string)($post['slug'] ?? ''));
+    $excerpt = trim((string)($post['excerpt'] ?? ''));
+    $image = trim((string)($post['image'] ?? ''));
+    $postUrl = $slug !== '' ? ($siteUrl . '/' . rawurlencode($slug)) : $siteUrl;
+    $imageUrl = $image !== '' ? email_abs_url($image, $siteUrl) : '';
+
+    $safeTitle = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
+    $safeExcerpt = $excerpt !== '' ? nl2br(htmlspecialchars($excerpt, ENT_QUOTES, 'UTF-8')) : '';
+    $imgBlock = $imageUrl !== ''
+        ? '<div style="margin-bottom:16px;"><img src="' . htmlspecialchars($imageUrl, ENT_QUOTES, 'UTF-8') . '" alt="' . $safeTitle . '" style="width:100%;max-height:280px;object-fit:cover;border-radius:10px;display:block;"></div>'
+        : '';
+    $excerptBlock = $safeExcerpt !== ''
+        ? '<p style="margin:0 0 12px;color:#556b86;font-size:14.5px;line-height:1.8;">' . $safeExcerpt . '</p>'
+        : '';
+
+    $bodyHtml = <<<HTML
+      {$imgBlock}
+      <h2 style="margin:0 0 10px;font-size:18px;font-weight:800;line-height:1.5;">{$safeTitle}</h2>
+      {$excerptBlock}
+HTML;
+
+    $html = email_render_branded_layout($pdo, [
+        'heading' => 'مقال جديد على ' . $siteName,
+        'subheading' => 'نشرة الأخبار البريدية',
+        'body_html' => $bodyHtml,
+        'cta_text' => 'اقرأ المقال كاملاً',
+        'cta_url' => $postUrl,
+    ]);
+    $text = "{$title}\n\n" . ($excerpt !== '' ? $excerpt . "\n\n" : '') . "اقرأ المقال: {$postUrl}";
+    $subject = "جديد {$siteName}: {$title}";
+
+    $sent = 0;
+    foreach (array_chunk($emails, 100) as $chunk) {
+        $batchPayload = [];
+        foreach ($chunk as $to) {
+            $batchPayload[] = [
+                'from' => $from,
+                'to' => [$to],
+                'subject' => $subject,
+                'html' => $html,
+                'text' => $text,
+            ];
+        }
+
+        $ch = curl_init('https://api.resend.com/emails/batch');
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . $apiKey,
+                'Content-Type: application/json',
+            ],
+            CURLOPT_POSTFIELDS => json_encode($batchPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
+        $resp = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($resp !== false && $httpCode >= 200 && $httpCode < 300) {
+            $sent += count($chunk);
+        } else {
+            error_log('[resend-batch] HTTP ' . $httpCode . ' ' . (string)$resp);
+        }
+    }
+
+    return ['success' => $sent > 0, 'sent' => $sent, 'total' => count($emails)];
 }
 
 /**

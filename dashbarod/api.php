@@ -1703,6 +1703,9 @@ try {
                 $image = handle_image_from_url($_POST['image_url']);
             }
 
+            $emailNotice = '';
+            $notifyEmail = (string) ($_POST['notify_email_subscribers'] ?? '0') === '1';
+
             if ($id) {
                 // Update
                 $slug = generate_post_slug($title, $pdo, $id);
@@ -1720,6 +1723,24 @@ try {
                         WHERE id = ?
                     ");
                     $stmt->execute([$title, $category_id, $content, $excerpt, $status, $slug, $id]);
+                }
+                if ($notifyEmail && $status === 'published') {
+                    $postImg = $image;
+                    if (!$postImg) {
+                        $imgStmt = $pdo->prepare("SELECT image FROM news_posts WHERE id = ? LIMIT 1");
+                        $imgStmt->execute([$id]);
+                        $postImg = (string) ($imgStmt->fetchColumn() ?: '');
+                    }
+                    require_once __DIR__ . '/../email-helper.php';
+                    $mailRes = resend_send_new_post_to_subscribers($pdo, [
+                        'title' => $title,
+                        'slug' => $slug,
+                        'excerpt' => $excerpt,
+                        'image' => $postImg,
+                    ]);
+                    if (!empty($mailRes['sent'])) {
+                        $emailNotice = ' (تم إرسال إشعار بريدي إلى ' . (int)$mailRes['sent'] . ' مشترك)';
+                    }
                 }
             } else {
                 // Insert: Generate unique post_id and short_code
@@ -1747,9 +1768,21 @@ try {
                 if ($status === 'published') {
                     require_once __DIR__ . '/../push-helper.php';
                     push_notify_new_post($pdo, ['title' => $title, 'slug' => $slug, 'image' => $image ?: '']);
+                    if ($notifyEmail) {
+                        require_once __DIR__ . '/../email-helper.php';
+                        $mailRes = resend_send_new_post_to_subscribers($pdo, [
+                            'title' => $title,
+                            'slug' => $slug,
+                            'excerpt' => $excerpt,
+                            'image' => $image ?: '',
+                        ]);
+                        if (!empty($mailRes['sent'])) {
+                            $emailNotice = ' (تم إرسال إشعار بريدي إلى ' . (int)$mailRes['sent'] . ' مشترك)';
+                        }
+                    }
                 }
             }
-            echo json_encode(['success' => true, 'message' => 'تم حفظ الخبر بنجاح.']);
+            echo json_encode(['success' => true, 'message' => 'تم حفظ الخبر بنجاح.' . $emailNotice]);
             break;
 
         case 'delete_post':
@@ -3089,19 +3122,38 @@ case 'empty_trash':
             break;
 
         // ================= RESEND EMAIL & SUBSCRIBERS =================
+        case 'check_resend_status':
+            require_once __DIR__ . '/../email-helper.php';
+            $statusRes = resend_check_status($pdo);
+            echo json_encode(['success' => true] + $statusRes);
+            break;
+
         case 'test_resend_email':
             require_once __DIR__ . '/../email-helper.php';
+            $statusRes = resend_check_status($pdo);
+            if (!$statusRes['ok']) {
+                echo json_encode(['success' => false, 'message' => $statusRes['message']]);
+                break;
+            }
             $to = trim((string)($_POST['to'] ?? get_setting('contact_email', '')));
             if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
                 echo json_encode(['success' => false, 'message' => 'يرجى إدخال بريد إلكتروني صحيح للاختبار.']);
                 break;
             }
             $siteName = get_setting('site_name', '9sty.com');
+            $siteUrl = rtrim(get_setting('site_url', 'https://9sty.com'), '/');
+            $html = email_render_branded_layout($pdo, [
+                'heading' => 'تم الربط بنجاح!',
+                'subheading' => $siteName . ' • اختبار Resend API',
+                'body_html' => '<p style="margin:0;">هذه رسالة اختبار تؤكد أن إعدادات <strong>Resend API</strong> تعمل بشكل صحيح وأن القالب متطابق مع هوية الموقع ولوحة التحكم.</p>',
+                'cta_text' => 'زيارة الموقع',
+                'cta_url' => $siteUrl !== '' ? $siteUrl : 'https://9sty.com',
+            ]);
             $res = resend_send_email(
                 $pdo,
                 $to,
                 "رسالة اختبار من {$siteName} (Resend API)",
-                "<div dir=\"rtl\" style=\"font-family:Tahoma,Arial,sans-serif;padding:20px;background:#f8fafc;\"><div style=\"max-width:520px;margin:0 auto;background:#fff;padding:24px;border-radius:12px;border:1px solid #e2e8f0;\"><h2 style=\"color:#0d9488;margin-top:0;\">تم الربط بنجاح!</h2><p>هذه رسالة اختبار تؤكد أن إعدادات <strong>Resend API</strong> تعمل بشكل صحيح على موقع <strong>" . htmlspecialchars($siteName, ENT_QUOTES, 'UTF-8') . "</strong>.</p></div></div>",
+                $html,
                 "تم الربط بنجاح! هذه رسالة اختبار من {$siteName}."
             );
             if ($res['success']) {

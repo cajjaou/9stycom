@@ -45,6 +45,16 @@ if (!$res['success']) {
     exit;
 }
 
+// Send thank-you email to subscriber (non-blocking if Resend is not configured)
+try {
+    resend_send_subscribe_thankyou($pdo, [
+        'email' => $email,
+        'name' => $name,
+    ]);
+} catch (Throwable $e) {
+    error_log('[subscribe-email-hook] ' . $e->getMessage());
+}
+
 echo json_encode([
     'success' => true,
     'status' => $res['status'],
