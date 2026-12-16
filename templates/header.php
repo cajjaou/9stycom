@@ -278,8 +278,8 @@ if (!empty($ads)) {
 
   /* ---------- Feed grid ---------- */
   .feed-title{font-size:19px;font-weight:800;border-right:4px solid var(--accent);padding-right:12px;margin:8px 0 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
-  .feed{display:grid;grid-template-columns:repeat(2, 1fr);gap:20px;}
-  @media (max-width:520px){.feed{grid-template-columns:1fr;gap:14px;}}
+  .feed{display:grid;grid-template-columns:repeat(3, 1fr);gap:18px;}
+  @media (max-width:1040px){.feed{grid-template-columns:repeat(2, 1fr);gap:14px;}}
 
   .post-card{background:var(--white);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 2px 10px rgba(0,0,0,.03);transition:box-shadow .18s ease, transform .18s ease, border-color .18s ease;}
   .post-card:hover{box-shadow:0 10px 24px rgba(0,0,0,.08);transform:translateY(-3px);border-color:rgba(0,0,0,.12);}
@@ -395,9 +395,11 @@ if (!empty($ads)) {
     .hero-side h3{font-size:13px;}
     .cat-hero-card{padding:14px 16px;}
     .cat-hero-card h1{font-size:18px;}
-    .feed{gap:12px;}
-    .post-body{padding:12px;}
-    .post-body h3{font-size:14px;}
+    .feed{grid-template-columns:repeat(2, 1fr);gap:10px;}
+    .post-body{padding:10px;gap:8px;}
+    .post-body h3{font-size:12.5px;line-height:1.45;}
+    .post-meta{font-size:10.5px;gap:4px;flex-wrap:wrap;}
+    .jb-skeleton{min-height:140px;}
     .feed-title{font-size:16px;}
     .art-title{font-size:20px;}
     .art-meta{gap:10px;font-size:11.5px;}
