@@ -25,15 +25,6 @@ $posts = $stmt->fetchAll();
 
 $trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL ORDER BY views DESC LIMIT 5")->fetchAll();
 
-$allCategories = $pdo->query("
-    SELECT c.id, c.name, c.slug, COUNT(p.id) AS post_count
-    FROM news_categories c
-    LEFT JOIN news_posts p ON p.category_id = c.id AND p.status = 'published' AND p.deleted_at IS NULL
-    WHERE c.status = 'active'
-    GROUP BY c.id, c.name, c.slug
-    ORDER BY c.id ASC
-")->fetchAll();
-
 $pageTitle = htmlspecialchars($category['name']) . ' — 9sty';
 require __DIR__ . '/header.php';
 ?>
@@ -46,20 +37,6 @@ require __DIR__ . '/header.php';
         <span class="cat-count-badge"><?= number_format($total) ?> خبر</span>
       </div>
     </div>
-
-    <?php if (!empty($allCategories)): ?>
-    <div class="cat-strip" aria-label="الأقسام">
-      <span class="cat-strip-label"><i data-lucide="layout-grid"></i> الأقسام:</span>
-      <a href="/" class="cat-pill">الكل</a>
-      <?php foreach ($allCategories as $ac): ?>
-        <a href="/<?= htmlspecialchars($ac['slug']) ?>" class="cat-pill <?= ((int)$ac['id'] === (int)$category['id']) ? 'active' : '' ?>">
-          <span class="cat-dot" style="background:<?= category_color((int)$ac['id']) ?>"></span>
-          <span><?= htmlspecialchars($ac['name']) ?></span>
-          <span class="cat-cnt">(<?= (int)$ac['post_count'] ?>)</span>
-        </a>
-      <?php endforeach; ?>
-    </div>
-    <?php endif; ?>
 
     <?= render_adsense('home_top') ?>
 

@@ -26,15 +26,6 @@ $trending = $pdo->query("
     ORDER BY views DESC LIMIT 5
 ")->fetchAll();
 
-$homeCategories = $pdo->query("
-    SELECT c.id, c.name, c.slug, COUNT(p.id) AS post_count
-    FROM news_categories c
-    LEFT JOIN news_posts p ON p.category_id = c.id AND p.status = 'published' AND p.deleted_at IS NULL
-    WHERE c.status = 'active'
-    GROUP BY c.id, c.name, c.slug
-    ORDER BY c.id ASC
-")->fetchAll();
-
 $pageTitle = '9sty — آخر الأخبار';
 $showTicker = true;
 require __DIR__ . '/header.php';
@@ -68,20 +59,6 @@ require __DIR__ . '/header.php';
     <?php endif; ?>
 
     <?= render_adsense('home_top') ?>
-
-    <?php if (!empty($homeCategories)): ?>
-    <div class="cat-strip" aria-label="الأقسام">
-      <span class="cat-strip-label"><i data-lucide="layout-grid"></i> الأقسام:</span>
-      <a href="/" class="cat-pill active">الكل</a>
-      <?php foreach ($homeCategories as $hc): ?>
-        <a href="/<?= htmlspecialchars($hc['slug']) ?>" class="cat-pill">
-          <span class="cat-dot" style="background:<?= category_color((int)$hc['id']) ?>"></span>
-          <span><?= htmlspecialchars($hc['name']) ?></span>
-          <span class="cat-cnt">(<?= (int)$hc['post_count'] ?>)</span>
-        </a>
-      <?php endforeach; ?>
-    </div>
-    <?php endif; ?>
 
     <!-- FEED -->
     <h1 class="feed-title">أحدث الأخبار</h1>

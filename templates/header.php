@@ -145,15 +145,30 @@ if (!empty($ads)) {
   .top-social-btn svg { width:13px; height:13px; fill:currentColor; }
 
   /* ---------- Header ---------- */
-  header{background:var(--white);border-bottom:3px solid var(--line);padding:16px 20px 0;}
-  .brand-row{display:flex;align-items:center;justify-content:space-between;max-width:1240px;margin:0 auto 14px;gap:12px;}
-  .logo-img-wrapper{display:inline-flex;align-items:center;text-decoration:none;}
-  .header-logo{height:64px;width:auto;aspect-ratio:1/1;display:block;transition:height 0.2s ease;}
-  .date-line{font-size:12px;color:var(--ink-soft);}
-  nav{max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:8px;overflow-x:auto;padding-bottom:10px;}
-  nav a{font-weight:700;font-size:13.5px;white-space:nowrap;padding:6px 14px;border-radius:999px;border:1px solid transparent;transition:background .18s ease, color .18s ease, border-color .18s ease;}
-  nav a:hover{background:var(--panel);border-color:var(--line);}
-  nav a.active{background:var(--accent);color:var(--btn-text);border-color:var(--accent);}
+  header{background:var(--white);border-bottom:2px solid var(--line);position:sticky;top:0;z-index:900;box-shadow:0 2px 12px rgba(0,0,0,.04);}
+  .header-inner{max-width:1240px;margin:0 auto;padding:10px 20px;display:flex;align-items:center;justify-content:space-between;gap:20px;}
+  .logo-img-wrapper{display:inline-flex;align-items:center;text-decoration:none;flex-shrink:0;}
+  .header-logo{height:52px;width:auto;aspect-ratio:1/1;display:block;transition:height 0.2s ease;}
+  nav.desktop-nav{display:flex;align-items:center;gap:6px;overflow-x:auto;flex:1;justify-content:flex-start;}
+  nav.desktop-nav a{font-weight:700;font-size:13.5px;white-space:nowrap;padding:7px 14px;border-radius:8px;border:1px solid transparent;transition:background .18s ease, color .18s ease, border-color .18s ease;}
+  nav.desktop-nav a:hover{background:var(--panel);border-color:var(--line);}
+  nav.desktop-nav a.active{background:var(--accent);color:var(--btn-text);border-color:var(--accent);}
+  .mobile-menu-btn{display:none;align-items:center;justify-content:center;gap:6px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-family:'Cairo',sans-serif;font-size:13px;font-weight:700;cursor:pointer;}
+  .mobile-menu-btn .lucide{width:18px;height:18px;}
+
+  /* ---------- Mobile Side Drawer ---------- */
+  .mobile-drawer-backdrop{display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);backdrop-filter:blur(2px);z-index:9990;}
+  .mobile-drawer-backdrop.open{display:block;}
+  .mobile-drawer{position:fixed;top:0;right:0;bottom:0;width:290px;max-width:85vw;background:var(--white);color:var(--ink);z-index:9995;transform:translateX(100%);transition:transform .26s cubic-bezier(.4,0,.2,1);display:flex;flex-direction:column;box-shadow:-8px 0 30px rgba(0,0,0,.18);border-left:1px solid var(--line);}
+  .mobile-drawer.open{transform:translateX(0);}
+  .mobile-drawer-head{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line);background:var(--panel);}
+  .mobile-drawer-title{font-size:15px;font-weight:800;display:flex;align-items:center;gap:8px;margin:0;}
+  .mobile-drawer-close{background:var(--white);color:var(--ink);border:1px solid var(--line);width:34px;height:34px;border-radius:8px;display:grid;place-items:center;cursor:pointer;font-size:18px;font-weight:700;}
+  .mobile-drawer-nav{padding:14px;display:flex;flex-direction:column;gap:6px;overflow-y:auto;flex:1;}
+  .mobile-drawer-nav a{display:flex;align-items:center;justify-content:space-between;padding:11px 14px;border-radius:10px;font-weight:700;font-size:14px;background:transparent;border:1px solid transparent;transition:all .15s ease;}
+  .mobile-drawer-nav a:hover{background:var(--panel);border-color:var(--line);}
+  .mobile-drawer-nav a.active{background:var(--accent);color:var(--btn-text);border-color:var(--accent);}
+  .mobile-drawer-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;}
 
   /* ---------- Breaking ticker ---------- */
   .ticker{
@@ -262,10 +277,9 @@ if (!empty($ads)) {
   .cat-count-badge{background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:4px 12px;border-radius:999px;font-size:12.5px;font-weight:700;}
 
   /* ---------- Feed grid ---------- */
-  .feed-title{font-size:18px;font-weight:800;border-right:4px solid var(--accent);padding-right:12px;margin:8px 0 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
-  .feed{display:grid;grid-template-columns:repeat(3, 1fr);gap:18px;}
-  @media (max-width:1040px){.feed{grid-template-columns:repeat(2, 1fr);}}
-  @media (max-width:560px){.feed{grid-template-columns:1fr;gap:14px;}}
+  .feed-title{font-size:19px;font-weight:800;border-right:4px solid var(--accent);padding-right:12px;margin:8px 0 18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
+  .feed{display:grid;grid-template-columns:repeat(2, 1fr);gap:20px;}
+  @media (max-width:520px){.feed{grid-template-columns:1fr;gap:14px;}}
 
   .post-card{background:var(--white);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 2px 10px rgba(0,0,0,.03);transition:box-shadow .18s ease, transform .18s ease, border-color .18s ease;}
   .post-card:hover{box-shadow:0 10px 24px rgba(0,0,0,.08);transform:translateY(-3px);border-color:rgba(0,0,0,.12);}
@@ -362,30 +376,28 @@ if (!empty($ads)) {
   footer{background:var(--topbar-bg);color:var(--topbar-text);text-align:center;font-size:12px;padding:24px;margin-top:30px;}
 
   /* ---------- Mobile refinements ---------- */
-  nav{-webkit-overflow-scrolling:touch;scrollbar-width:none;}
-  nav::-webkit-scrollbar{display:none;}
+  nav.desktop-nav{-webkit-overflow-scrolling:touch;scrollbar-width:none;}
+  nav.desktop-nav::-webkit-scrollbar{display:none;}
+  @media (max-width:768px){
+    .header-inner{padding:10px 14px;}
+    .header-logo{height:44px;}
+    nav.desktop-nav{display:none;}
+    .mobile-menu-btn{display:inline-flex;}
+  }
   @media (max-width:640px){
     .topbar{font-size:11px;padding:7px 14px;flex-wrap:wrap;gap:8px;}
     .topbar .social-label{display:none;}
     .top-social-btn{width:24px;height:24px;}
-    header{padding:12px 14px 0;}
-    .brand-row{margin-bottom:10px;gap:10px;}
-    .header-logo{height:46px;}
-    .date-line{font-size:11px;background:var(--panel);padding:4px 10px;border-radius:999px;white-space:nowrap;}
-    nav{gap:6px;padding-bottom:10px;}
-    nav a{font-size:12.5px;padding:5px 11px;}
     .wrap{padding:0 14px;margin:16px auto;gap:20px;}
     .hero-main .cap{padding:44px 14px 14px;}
     .hero-main .cap h2{font-size:16px;}
     .hero-side .item img{width:84px;height:60px;}
     .hero-side h3{font-size:13px;}
-    .cat-strip{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:10px 12px;}
-    .cat-strip::-webkit-scrollbar{display:none;}
     .cat-hero-card{padding:14px 16px;}
     .cat-hero-card h1{font-size:18px;}
     .feed{gap:12px;}
     .post-body{padding:12px;}
-    .post-body h3{font-size:13.5px;}
+    .post-body h3{font-size:14px;}
     .feed-title{font-size:16px;}
     .art-title{font-size:20px;}
     .art-meta{gap:10px;font-size:11.5px;}
@@ -484,14 +496,6 @@ $tzNow = new DateTimeImmutable('now', new DateTimeZone('Africa/Casablanca'));
 $arDays = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 $arMonths = [1 => 'يناير', 2 => 'فبراير', 3 => 'مارس', 4 => 'أبريل', 5 => 'ماي', 6 => 'يونيو', 7 => 'يوليوز', 8 => 'غشت', 9 => 'شتنبر', 10 => 'أكتوبر', 11 => 'نونبر', 12 => 'دجنبر'];
 $todayArabic = $arDays[(int)$tzNow->format('w')] . ' ' . $tzNow->format('j') . ' ' . $arMonths[(int)$tzNow->format('n')] . ' ' . $tzNow->format('Y');
-
-$lastUpdatedText = 'الآن';
-try {
-    $latestCreated = $pdo->query("SELECT created_at FROM news_posts WHERE status = 'published' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1")->fetchColumn();
-    if ($latestCreated) {
-        $lastUpdatedText = time_ago($latestCreated);
-    }
-} catch (Exception $e) {}
 ?>
 <div class="topbar">
   <span style="display:inline-flex;align-items:center;gap:6px;"><i data-lucide="calendar"></i> <?= htmlspecialchars($todayArabic) ?> — المغرب</span>
@@ -546,28 +550,73 @@ try {
   </div>
 </div>
 
+<?php
+$activeNavSlug = trim((string)($_GET['slug'] ?? ''), '/');
+if (isset($category['slug'])) {
+    $activeNavSlug = $category['slug'];
+} elseif (isset($article['category_slug'])) {
+    $activeNavSlug = $article['category_slug'];
+}
+?>
 <header>
-  <div class="brand-row">
+  <div class="header-inner">
     <a href="/" class="logo-img-wrapper">
       <img class="header-logo" src="https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg" alt="أخبار المغرب">
     </a>
-    <div class="date-line" style="display:inline-flex;align-items:center;gap:5px;"><i data-lucide="clock"></i> آخر تحديث: <?= htmlspecialchars($lastUpdatedText) ?></div>
+    <nav class="desktop-nav" aria-label="الأقسام">
+      <a href="/" class="<?= $activeNavSlug === '' ? 'active' : '' ?>">الرئيسية</a>
+      <?php foreach ($navCategories as $nc): ?>
+        <a href="/<?= htmlspecialchars($nc['slug']) ?>" class="<?= $activeNavSlug === $nc['slug'] ? 'active' : '' ?>"><?= htmlspecialchars($nc['name']) ?></a>
+      <?php endforeach; ?>
+    </nav>
+    <button type="button" class="mobile-menu-btn" id="mobile-menu-open" aria-label="القائمة" aria-expanded="false">
+      <i data-lucide="menu"></i>
+      <span>الأقسام</span>
+    </button>
   </div>
-  <?php
-  $activeNavSlug = trim((string)($_GET['slug'] ?? ''), '/');
-  if (isset($category['slug'])) {
-      $activeNavSlug = $category['slug'];
-  } elseif (isset($article['category_slug'])) {
-      $activeNavSlug = $article['category_slug'];
-  }
-  ?>
-  <nav>
-    <a href="/" class="<?= $activeNavSlug === '' ? 'active' : '' ?>">الرئيسية</a>
+</header>
+
+<div class="mobile-drawer-backdrop" id="mobile-drawer-backdrop"></div>
+<aside class="mobile-drawer" id="mobile-drawer" aria-label="قائمة الأقسام">
+  <div class="mobile-drawer-head">
+    <p class="mobile-drawer-title"><i data-lucide="layout-grid"></i> الأقسام</p>
+    <button type="button" class="mobile-drawer-close" id="mobile-menu-close" aria-label="إغلاق">×</button>
+  </div>
+  <nav class="mobile-drawer-nav">
+    <a href="/" class="<?= $activeNavSlug === '' ? 'active' : '' ?>">
+      <span>الرئيسية</span>
+    </a>
     <?php foreach ($navCategories as $nc): ?>
-      <a href="/<?= htmlspecialchars($nc['slug']) ?>" class="<?= $activeNavSlug === $nc['slug'] ? 'active' : '' ?>"><?= htmlspecialchars($nc['name']) ?></a>
+      <a href="/<?= htmlspecialchars($nc['slug']) ?>" class="<?= $activeNavSlug === $nc['slug'] ? 'active' : '' ?>">
+        <span><?= htmlspecialchars($nc['name']) ?></span>
+      </a>
     <?php endforeach; ?>
   </nav>
-</header>
+</aside>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var openBtn = document.getElementById('mobile-menu-open');
+  var closeBtn = document.getElementById('mobile-menu-close');
+  var drawer = document.getElementById('mobile-drawer');
+  var backdrop = document.getElementById('mobile-drawer-backdrop');
+  if (!openBtn || !drawer || !backdrop) return;
+  function openDrawer() {
+    drawer.classList.add('open');
+    backdrop.classList.add('open');
+    openBtn.setAttribute('aria-expanded', 'true');
+    document.body.style.overflow = 'hidden';
+  }
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    backdrop.classList.remove('open');
+    openBtn.setAttribute('aria-expanded', 'false');
+    document.body.style.overflow = '';
+  }
+  openBtn.addEventListener('click', openDrawer);
+  if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+  backdrop.addEventListener('click', closeDrawer);
+});
+</script>
 
 <?php
 $tickerPosts = [];
