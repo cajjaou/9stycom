@@ -48,9 +48,86 @@ function email_ensure_schema(PDO $pdo): void
                 ADD KEY `idx_email_sub_delivery` (`last_email_status`)
             ");
         }
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `email_queue` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `to_email` VARCHAR(190) NOT NULL,
+              `subject` VARCHAR(255) NOT NULL,
+              `html` MEDIUMTEXT NOT NULL,
+              `text_body` TEXT DEFAULT NULL,
+              `kind` VARCHAR(40) NOT NULL DEFAULT 'post',
+              `post_id` INT UNSIGNED DEFAULT NULL,
+              `status` ENUM('pending','sent','failed') NOT NULL DEFAULT 'pending',
+              `resend_id` VARCHAR(100) DEFAULT NULL,
+              `error` VARCHAR(255) DEFAULT NULL,
+              `attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `sent_at` DATETIME DEFAULT NULL,
+              PRIMARY KEY (`id`),
+              KEY `idx_eq_status_id` (`status`, `id`),
+              KEY `idx_eq_sent_at` (`sent_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
     } catch (Throwable $e) {
         error_log('[email-schema] ' . $e->getMessage());
     }
+}
+
+/**
+ * Get daily quota status (limit, sent today, remaining today).
+ */
+function email_get_daily_quota(PDO $pdo): array
+{
+    email_ensure_schema($pdo);
+    $today = date('Y-m-d');
+    $limit = 100;
+    $sentToday = 0;
+
+    try {
+        $stmt = $pdo->query("SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('resend_daily_limit', 'resend_daily_sent_date', 'resend_daily_sent_count')");
+        $map = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $map[$row['setting_key']] = trim((string)($row['setting_value'] ?? ''));
+        }
+        if (!empty($map['resend_daily_limit']) && (int)$map['resend_daily_limit'] > 0) {
+            $limit = (int)$map['resend_daily_limit'];
+        }
+        if (($map['resend_daily_sent_date'] ?? '') === $today) {
+            $sentToday = max(0, (int)($map['resend_daily_sent_count'] ?? 0));
+        }
+    } catch (Throwable $e) {
+        error_log('[email-quota-get] ' . $e->getMessage());
+    }
+
+    return [
+        'date' => $today,
+        'limit' => $limit,
+        'sent_today' => $sentToday,
+        'remaining' => max(0, $limit - $sentToday),
+    ];
+}
+
+function email_increment_daily_sent(PDO $pdo, int $count = 1, bool $markExhausted = false): void
+{
+    $today = date('Y-m-d');
+    $q = email_get_daily_quota($pdo);
+    $newCount = $markExhausted ? $q['limit'] : ($q['sent_today'] + max(0, $count));
+    try {
+        $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+        $ins->execute(['resend_daily_sent_date', $today]);
+        $ins->execute(['resend_daily_sent_count', (string)$newCount]);
+    } catch (Throwable $e) {
+        error_log('[email-quota-inc] ' . $e->getMessage());
+    }
+}
+
+function email_is_quota_error(string $msg, int $httpCode = 0): bool
+{
+    if ($httpCode === 429) {
+        return true;
+    }
+    $low = strtolower($msg);
+    return str_contains($low, 'daily email sending quota') || str_contains($low, 'quota') || str_contains($low, 'rate limit');
 }
 
 function email_get_settings_map(PDO $pdo): array
@@ -290,6 +367,7 @@ function resend_send_email(PDO $pdo, string $to, string $subject, string $html, 
 
     $decoded = json_decode((string)$responseBody, true);
     if ($httpCode >= 200 && $httpCode < 300 && !empty($decoded['id'])) {
+        email_increment_daily_sent($pdo, 1);
         email_record_delivery($pdo, $to, 'sent', (string)$decoded['id'], null);
         return ['success' => true, 'id' => (string)$decoded['id'], 'error' => null];
     }
@@ -298,6 +376,9 @@ function resend_send_email(PDO $pdo, string $to, string $subject, string $html, 
         ? (string)$decoded['message']
         : ('HTTP ' . $httpCode);
     error_log('[resend-api] ' . $errMsg);
+    if (email_is_quota_error($errMsg, $httpCode)) {
+        email_increment_daily_sent($pdo, 0, true);
+    }
     email_record_delivery($pdo, $to, 'failed', null, $errMsg);
     return ['success' => false, 'id' => null, 'error' => $errMsg];
 }
@@ -419,35 +500,31 @@ HTML;
 }
 
 /**
- * Send a newly published post notification email to all active email subscribers.
+ * Queue a newly published post notification for all active subscribers, then send up to today's remaining daily quota (default 100/day).
  */
 function resend_send_new_post_to_subscribers(PDO $pdo, array $post): array
 {
+    email_ensure_schema($pdo);
     $cfg = email_get_settings_map($pdo);
     $apiKey = $cfg['resend_api_key'];
     if ($apiKey === '') {
-        return ['success' => false, 'sent' => 0, 'error' => 'مفتاح Resend API غير مضبوط.'];
-    }
-    if (!function_exists('curl_init')) {
-        return ['success' => false, 'sent' => 0, 'error' => 'امتداد cURL غير متوفر.'];
+        return ['success' => false, 'sent' => 0, 'queued' => 0, 'error' => 'مفتاح Resend API غير مضبوط.'];
     }
 
     $emails = $pdo->query("SELECT email FROM email_subscribers WHERE status = 'active' AND email != ''")->fetchAll(PDO::FETCH_COLUMN);
     $emails = array_values(array_unique(array_filter(array_map(fn($e) => strtolower(trim((string)$e)), $emails), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))));
     if (empty($emails)) {
-        return ['success' => true, 'sent' => 0, 'message' => 'لا يوجد مشتركون نشطون حالياً.'];
+        return ['success' => true, 'sent' => 0, 'queued' => 0, 'message' => 'لا يوجد مشتركون نشطون حالياً.'];
     }
 
     $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
     $siteUrl = $cfg['site_url'] !== '' ? rtrim($cfg['site_url'], '/') : 'https://9sty.com';
-    $fromEmail = $cfg['resend_from_email'] !== '' ? $cfg['resend_from_email'] : ($cfg['contact_email'] !== '' ? $cfg['contact_email'] : 'onboarding@resend.dev');
-    $fromName = $cfg['resend_from_name'] !== '' ? $cfg['resend_from_name'] : $siteName;
-    $from = $fromName !== '' ? sprintf('%s <%s>', $fromName, $fromEmail) : $fromEmail;
 
     $title = trim((string)($post['title'] ?? 'مقال جديد'));
     $slug = trim((string)($post['slug'] ?? ''));
     $excerpt = trim((string)($post['excerpt'] ?? ''));
     $image = trim((string)($post['image'] ?? ''));
+    $postId = !empty($post['id']) ? (int)$post['id'] : null;
     $postUrl = $slug !== '' ? ($siteUrl . '/' . rawurlencode($slug)) : $siteUrl;
     $imageUrl = $image !== '' ? email_abs_url($image, $siteUrl) : '';
 
@@ -474,19 +551,85 @@ HTML;
         'cta_url' => $postUrl,
     ]);
     $text = "{$title}\n\n" . ($excerpt !== '' ? $excerpt . "\n\n" : '') . "اقرأ المقال: {$postUrl}";
-    $subject = "جديد {$siteName}: {$title}";
+    $subject = mb_substr("جديد {$siteName}: {$title}", 0, 250);
+
+    $ins = $pdo->prepare("INSERT INTO email_queue (to_email, subject, html, text_body, kind, post_id, status) VALUES (?, ?, ?, ?, 'post', ?, 'pending')");
+    foreach ($emails as $to) {
+        $ins->execute([$to, $subject, $html, $text, $postId]);
+    }
+
+    $proc = email_process_queue($pdo);
+    return [
+        'success' => $proc['sent'] > 0 || $proc['pending_left'] > 0,
+        'sent' => $proc['sent'],
+        'queued' => $proc['pending_left'],
+        'total' => count($emails),
+        'message' => $proc['message'],
+    ];
+}
+
+/**
+ * Process pending items in `email_queue` respecting the daily Resend quota (default 100/day).
+ */
+function email_process_queue(PDO $pdo, ?int $maxBatch = null): array
+{
+    email_ensure_schema($pdo);
+    $cfg = email_get_settings_map($pdo);
+    $apiKey = $cfg['resend_api_key'];
+    if ($apiKey === '') {
+        return ['success' => false, 'sent' => 0, 'pending_left' => 0, 'message' => 'مفتاح Resend API غير مضبوط.'];
+    }
+    if (!function_exists('curl_init')) {
+        return ['success' => false, 'sent' => 0, 'pending_left' => 0, 'message' => 'امتداد cURL غير متوفر.'];
+    }
+
+    $quota = email_get_daily_quota($pdo);
+    $allowed = $quota['remaining'];
+    if ($maxBatch !== null && $maxBatch > 0) {
+        $allowed = min($allowed, $maxBatch);
+    }
+
+    $pendingLeft = (int)$pdo->query("SELECT COUNT(*) FROM email_queue WHERE status = 'pending'")->fetchColumn();
+    if ($pendingLeft === 0) {
+        return ['success' => true, 'sent' => 0, 'pending_left' => 0, 'message' => 'قائمة الانتظار فارغة حالياً.'];
+    }
+    if ($allowed <= 0) {
+        return [
+            'success' => false,
+            'sent' => 0,
+            'pending_left' => $pendingLeft,
+            'message' => "تم الوصول للحد اليومي ({$quota['limit']} إيميل/يوم). بقي {$pendingLeft} في قائمة الانتظار ليوم غد.",
+        ];
+    }
+
+    $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
+    $fromEmail = $cfg['resend_from_email'] !== '' ? $cfg['resend_from_email'] : ($cfg['contact_email'] !== '' ? $cfg['contact_email'] : 'onboarding@resend.dev');
+    $fromName = $cfg['resend_from_name'] !== '' ? $cfg['resend_from_name'] : $siteName;
+    $from = $fromName !== '' ? sprintf('%s <%s>', $fromName, $fromEmail) : $fromEmail;
+
+    $stmt = $pdo->prepare("SELECT id, to_email, subject, html, text_body FROM email_queue WHERE status = 'pending' ORDER BY id ASC LIMIT :lim");
+    $stmt->bindValue(':lim', $allowed, PDO::PARAM_INT);
+    $stmt->execute();
+    $rows = $stmt->fetchAll();
 
     $sent = 0;
-    foreach (array_chunk($emails, 100) as $chunk) {
+    $quotaHit = false;
+    $updSent = $pdo->prepare("UPDATE email_queue SET status = 'sent', resend_id = ?, error = NULL, attempts = attempts + 1, sent_at = NOW() WHERE id = ?");
+    $updFail = $pdo->prepare("UPDATE email_queue SET status = 'failed', error = ?, attempts = attempts + 1 WHERE id = ?");
+
+    foreach (array_chunk($rows, 100) as $chunk) {
         $batchPayload = [];
-        foreach ($chunk as $to) {
-            $batchPayload[] = [
+        foreach ($chunk as $r) {
+            $item = [
                 'from' => $from,
-                'to' => [$to],
-                'subject' => $subject,
-                'html' => $html,
-                'text' => $text,
+                'to' => [$r['to_email']],
+                'subject' => $r['subject'],
+                'html' => $r['html'],
             ];
+            if (!empty($r['text_body'])) {
+                $item['text'] = $r['text_body'];
+            }
+            $batchPayload[] = $item;
         }
 
         $ch = curl_init('https://api.resend.com/emails/batch');
@@ -508,24 +651,45 @@ HTML;
 
         $decoded = $resp !== false ? json_decode((string)$resp, true) : null;
         if ($resp !== false && $httpCode >= 200 && $httpCode < 300) {
-            $sent += count($chunk);
             $batchIds = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-            foreach ($chunk as $idx => $rcptEmail) {
+            foreach ($chunk as $idx => $r) {
                 $eid = isset($batchIds[$idx]['id']) ? (string)$batchIds[$idx]['id'] : null;
-                email_record_delivery($pdo, $rcptEmail, 'sent', $eid, null);
+                $updSent->execute([$eid, (int)$r['id']]);
+                email_record_delivery($pdo, $r['to_email'], 'sent', $eid, null);
             }
+            $sent += count($chunk);
+            email_increment_daily_sent($pdo, count($chunk));
         } else {
             $errMsg = is_array($decoded) && !empty($decoded['message'])
                 ? (string)$decoded['message']
                 : ($curlErr !== '' ? $curlErr : ('HTTP ' . $httpCode));
-            error_log('[resend-batch] ' . $errMsg);
-            foreach ($chunk as $rcptEmail) {
-                email_record_delivery($pdo, $rcptEmail, 'failed', null, $errMsg);
+            error_log('[resend-queue-batch] ' . $errMsg);
+            if (email_is_quota_error($errMsg, $httpCode)) {
+                email_increment_daily_sent($pdo, 0, true);
+                $quotaHit = true;
+                break; // Keep remaining rows as 'pending' for tomorrow
+            }
+            foreach ($chunk as $r) {
+                $updFail->execute([mb_substr($errMsg, 0, 250), (int)$r['id']]);
+                email_record_delivery($pdo, $r['to_email'], 'failed', null, $errMsg);
             }
         }
     }
 
-    return ['success' => $sent > 0, 'sent' => $sent, 'total' => count($emails)];
+    $pendingLeft = (int)$pdo->query("SELECT COUNT(*) FROM email_queue WHERE status = 'pending'")->fetchColumn();
+    if ($quotaHit) {
+        $msg = "تم الوصول للحد اليومي من Resend. تم إرسال {$sent} وبقي {$pendingLeft} في قائمة الانتظار ليوم غد.";
+    } else {
+        $msg = "تم إرسال {$sent} بريد بنجاح" . ($pendingLeft > 0 ? "، وبقي {$pendingLeft} في قائمة الانتظار ليوم غد." : '.');
+    }
+
+    return [
+        'success' => $sent > 0 || (!$quotaHit && $pendingLeft === 0),
+        'sent' => $sent,
+        'pending_left' => $pendingLeft,
+        'quota_hit' => $quotaHit,
+        'message' => $msg,
+    ];
 }
 
 /**

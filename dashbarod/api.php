@@ -1738,8 +1738,8 @@ try {
                         'excerpt' => $excerpt,
                         'image' => $postImg,
                     ]);
-                    if (!empty($mailRes['sent'])) {
-                        $emailNotice = ' (تم إرسال إشعار بريدي إلى ' . (int)$mailRes['sent'] . ' مشترك)';
+                    if (!empty($mailRes['sent']) || !empty($mailRes['queued'])) {
+                        $emailNotice = ' (' . ($mailRes['message'] ?? ('تم إرسال ' . (int)$mailRes['sent'])) . ')';
                     }
                 }
             } else {
@@ -1776,8 +1776,8 @@ try {
                             'excerpt' => $excerpt,
                             'image' => $image ?: '',
                         ]);
-                        if (!empty($mailRes['sent'])) {
-                            $emailNotice = ' (تم إرسال إشعار بريدي إلى ' . (int)$mailRes['sent'] . ' مشترك)';
+                        if (!empty($mailRes['sent']) || !empty($mailRes['queued'])) {
+                            $emailNotice = ' (' . ($mailRes['message'] ?? ('تم إرسال ' . (int)$mailRes['sent'])) . ')';
                         }
                     }
                 }
@@ -2616,6 +2616,7 @@ try {
                     'resend_from_email' => $allSettings['resend_from_email'] ?? '',
                     'resend_from_name' => $allSettings['resend_from_name'] ?? '',
                     'resend_comment_thankyou_enabled' => $allSettings['resend_comment_thankyou_enabled'] ?? '1',
+                    'resend_daily_limit' => $allSettings['resend_daily_limit'] ?? '100',
                 ]
             ]);
             break;
@@ -2646,7 +2647,8 @@ try {
                 'resend_api_key',
                 'resend_from_email',
                 'resend_from_name',
-                'resend_comment_thankyou_enabled'
+                'resend_comment_thankyou_enabled',
+                'resend_daily_limit'
             ];
             foreach ($keys as $k) {
                 if (isset($_POST[$k])) {
@@ -3235,10 +3237,19 @@ case 'empty_trash':
                 FROM email_subscribers
             ")->fetch() ?: ['total' => 0, 'from_subscribe' => 0, 'from_comment' => 0, 'from_both' => 0, 'active_count' => 0, 'delivered_count' => 0, 'sent_count' => 0, 'failed_count' => 0];
 
+            $quota = email_get_daily_quota($pdo);
+            $queuePending = (int)$pdo->query("SELECT COUNT(*) FROM email_queue WHERE status = 'pending'")->fetchColumn();
+
             echo json_encode([
                 'success' => true,
                 'subscribers' => $stmt->fetchAll(),
                 'stats' => $stats,
+                'queue' => [
+                    'pending' => $queuePending,
+                    'limit' => $quota['limit'],
+                    'sent_today' => $quota['sent_today'],
+                    'remaining' => $quota['remaining'],
+                ],
                 'pagination' => [
                     'page' => $page,
                     'per_page' => $perPage,
@@ -3246,6 +3257,18 @@ case 'empty_trash':
                     'total_pages' => max(1, (int)ceil($total / $perPage))
                 ]
             ]);
+            break;
+
+        case 'process_email_queue':
+            require_once __DIR__ . '/../email-helper.php';
+            echo json_encode(email_process_queue($pdo));
+            break;
+
+        case 'clear_email_queue':
+            require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
+            $pdo->exec("DELETE FROM email_queue WHERE status = 'pending'");
+            echo json_encode(['success' => true, 'message' => 'تم إفراغ قائمة الانتظار بنجاح.']);
             break;
 
         case 'toggle_email_subscriber_status':

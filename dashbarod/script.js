@@ -3728,6 +3728,10 @@ function renderSettings(container) {
                 <option value="0" ${s.resend_comment_thankyou_enabled === '0' ? 'selected' : ''}>معطّل</option>
               </select>
             </div>
+            <div class="form-group">
+              <label>الحد اليومي للإرسال (Resend Daily Quota)</label>
+              <input type="number" name="resend_daily_limit" min="1" max="50000" class="form-control" value="${escapeHTML(s.resend_daily_limit || '100')}" placeholder="100">
+            </div>
             <div class="form-group" style="display:flex; align-items:flex-end; gap:8px;">
               <input type="email" id="resend-test-email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="بريد للاختبار...">
               <button type="button" class="btn btn-secondary" onclick="testResendEmail()" style="white-space:nowrap;">
@@ -3871,6 +3875,7 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
         return;
       }
       const st = data.stats || {};
+      const q = data.queue || { pending: 0, limit: 100, sent_today: 0, remaining: 100 };
       const sourceLabel = {
         subscribe: '<span class="badge published">اشتراك مباشر</span>',
         comment: '<span class="badge draft">من تعليق</span>',
@@ -3924,11 +3929,21 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
       });
 
       container.innerHTML = `
-        <div class="stats-grid" style="margin-bottom:20px;">
+        <div class="stats-grid" style="margin-bottom:16px;">
           <div class="stat-card"><div class="stat-label">إجمالي الإيميلات</div><div class="stat-value">${Number(st.total || 0).toLocaleString()}</div></div>
           <div class="stat-card"><div class="stat-label">تم التوصيل (Delivered)</div><div class="stat-value" style="color:#0f766e;">${Number(st.delivered_count || 0).toLocaleString()}</div></div>
           <div class="stat-card"><div class="stat-label">مُرسل (قيد التحقق)</div><div class="stat-value" style="color:#1d4ed8;">${Number(st.sent_count || 0).toLocaleString()}</div></div>
           <div class="stat-card"><div class="stat-label">فشل / مرتد</div><div class="stat-value" style="color:#b91c1c;">${Number(st.failed_count || 0).toLocaleString()}</div></div>
+        </div>
+        <div class="card" style="margin-bottom:16px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13.5px;">
+            <span>📊 <strong>الحصة اليومية:</strong> ${Number(q.sent_today)} / ${Number(q.limit)} <span style="color:var(--text-muted);">(المتبقي اليوم: <strong>${Number(q.remaining)}</strong>)</span></span>
+            <span>⏳ <strong>في قائمة الانتظار:</strong> <strong style="color:${q.pending > 0 ? '#d97706' : '#059669'};">${Number(q.pending)}</strong> بريد</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${q.pending > 0 ? `<button type="button" class="btn" onclick="processEmailQueue(this, ${page})"><i data-lucide="send"></i> إرسال الدفعة التالية (${Math.min(q.pending, q.remaining)})</button>` : ''}
+            ${q.pending > 0 ? `<button type="button" class="btn btn-danger-soft" onclick="clearEmailQueue(${page})"><i data-lucide="trash-2"></i> إفراغ الانتظار</button>` : ''}
+          </div>
         </div>
         <div class="card">
           <div class="card-header" style="flex-wrap:wrap; gap:12px;">
@@ -3989,6 +4004,32 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
     })
     .catch(() => {
       container.innerHTML = `<div class="error-msg">تعذّر جلب قائمة المشتركين</div>`;
+    });
+}
+
+function processEmailQueue(btn, page) {
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = 'جارٍ الإرسال...'; }
+  fetch('api.php?action=process_email_queue', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); }
+      showToast(d.message || 'تم التنفيذ', d.success ? 'success' : 'error');
+      renderSubscribers(document.getElementById('main-content'), page);
+    })
+    .catch(() => {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); }
+      showToast('خطأ في الاتصال', 'error');
+    });
+}
+
+function clearEmailQueue(page) {
+  if (!confirm('هل تريد إفراغ قائمة الانتظار؟')) return;
+  fetch('api.php?action=clear_email_queue', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الإفراغ', d.success ? 'success' : 'error');
+      if (d.success) renderSubscribers(document.getElementById('main-content'), page);
     });
 }
 
