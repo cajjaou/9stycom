@@ -41,8 +41,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function trackUrl(productId, postId) {
         var data = {
             p: productId,
-            art: postId || '',
-            u: location.href
+            art: postId || ''
         };
         var jsonStr = JSON.stringify(data);
         var encoded = btoa(unescape(encodeURIComponent(jsonStr)))
