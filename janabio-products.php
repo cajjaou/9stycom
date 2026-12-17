@@ -157,23 +157,49 @@ function janabio_normalize_products(array $raw): array
 
     $products = [];
     foreach ($items as $item) {
-        if (empty($item['main_image']) || empty($item['slug'])) {
+        $img = trim((string)($item['main_image'] ?? $item['image'] ?? ''));
+        $code = trim((string)($item['code'] ?? ''));
+        $slug = trim((string)($item['slug'] ?? ''));
+        $urlSegment = $code !== '' ? $code : $slug;
+        if ($img === '' || $urlSegment === '') {
             continue;
         }
 
         $products[] = [
-            'id'          => $item['id'] ?? $item['slug'],
-            'name'        => $item['title'] ?? '',
-            'image'       => $item['main_image'],
-            'url'         => 'http://ma.janabio.com/item/' . $item['slug'],
-            'price'       => $item['price'] ?? null,
-            'promo_price' => $item['promo_price'] ?? null, // ila kayn, houwa taman qbel tkhfid (barré)
-            'in_stock'    => (int)($item['stock'] ?? 0) > 0,
-            'tag'         => 'إعلان — JanaBio'
+            'id'                => $item['id'] ?? $urlSegment,
+            'code'              => $code,
+            'slug'              => $slug,
+            'name'              => $item['title'] ?? ($item['name'] ?? ''),
+            'image'             => $img,
+            'url'               => 'https://janabio.com/item/' . rawurlencode($urlSegment),
+            'price'             => $item['price'] ?? null,
+            'promo_price'       => $item['promo_price'] ?? null, // ila kayn, houwa taman qbel tkhfid (barré)
+            'in_stock'          => (int)($item['stock'] ?? 0) > 0,
+            'category_name'     => $item['category_name'] ?? '',
+            'small_description' => $item['small_description'] ?? '',
+            'tag'               => 'إعلان — JanaBio'
         ];
     }
 
     return $products;
+}
+
+/**
+ * Force-refresh JanaBio products from the remote API and update local cache.
+ */
+function janabio_refresh_cache(): array
+{
+    $raw = janabio_fetch_from_api();
+    if ($raw === null) {
+        return ['success' => false, 'count' => 0, 'message' => 'تعذّر الاتصال بـ JanaBio API. تأكد من الرابط والمفاتيح في الإعدادات.'];
+    }
+    $products = janabio_normalize_products($raw);
+    janabio_write_cache($products);
+    return [
+        'success' => true,
+        'count'   => count($products),
+        'message' => 'تم جلب وتحديث ' . count($products) . ' منتج من JanaBio بنجاح.',
+    ];
 }
 
 function janabio_write_cache(array $products): void

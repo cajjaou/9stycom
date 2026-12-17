@@ -2286,6 +2286,11 @@ try {
     }
     break;
 
+        case 'sync_janabio_products':
+            require_once __DIR__ . '/../janabio-products.php';
+            echo json_encode(janabio_refresh_cache());
+            break;
+
         case 'banner_clicks':
             // تفاصيل نقرات بنر محدد
             $slug = trim($_GET['slug'] ?? '');

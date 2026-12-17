@@ -3349,6 +3349,25 @@ function renderAdsense(container) {
 }
 
 // ---------- Banners ----------
+function syncJanabioBanners(btn) {
+  var orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = 'جارٍ الجلب...';
+  }
+  fetch('api.php?action=sync_janabio_products', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); }
+      showToast(d.message || (d.success ? 'تم التحديث' : 'فشل التحديث'), d.success ? 'success' : 'error');
+      if (d.success) renderBanners(document.getElementById('main-content'));
+    })
+    .catch(() => {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); }
+      showToast('خطأ في الاتصال بالخادم', 'error');
+    });
+}
+
 function renderBanners(container) {
   container.innerHTML = `<div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>`;
 
@@ -3422,9 +3441,12 @@ function renderBanners(container) {
         </div>
 
         <div class="card">
-          <div class="card-header">
+          <div class="card-header" style="flex-wrap:wrap;gap:10px;">
             <h2>البنرات المخصصة <span style="color:var(--text-muted);font-size:13px;">(${(data.banners || []).length})</span></h2>
-            <button class="btn" onclick="showAddBannerModal()"><i data-lucide="plus"></i> بنر جديد</button>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="syncJanabioBanners(this)"><i data-lucide="refresh-cw"></i> جلب منتجات JanaBio</button>
+              <button class="btn" onclick="showAddBannerModal()"><i data-lucide="plus"></i> بنر جديد</button>
+            </div>
           </div>
           <div class="table-responsive">
             <table>
