@@ -4934,7 +4934,8 @@ function renderTrash(container) {
         { id: 'short_post', label: 'منشورات قصيرة',     icon: 'file-text',     count: data.counts.short_post },
         { id: 'comment',    label: 'التعليقات',         icon: 'message-square',count: data.counts.comment },
         { id: 'short_link', label: 'روابط مختصرة',      icon: 'link-2',        count: data.counts.short_link },
-        { id: 'banner',     label: 'بنرات',             icon: 'image',         count: data.counts.banner }
+        { id: 'banner',     label: 'بنرات',             icon: 'image',         count: data.counts.banner },
+        { id: 'subscriber', label: 'المشتركون والبريد',  icon: 'mail',          count: data.counts.subscriber || 0 }
       ];
 
       var tabsHtml = tabs.map(t => `
@@ -4948,7 +4949,8 @@ function renderTrash(container) {
         short_post: 'background:#dbeafe;color:#1e40af;',
         comment: 'background:#ffe4e6;color:#be123c;',
         short_link: 'background:#d1ebf3;color:#1c3452;',
-        banner: 'background:#e0e7ff;color:#4338ca;'
+        banner: 'background:#e0e7ff;color:#4338ca;',
+        subscriber: 'background:#ccfbf1;color:#0f766e;'
       };
 
       var rows = data.items.map(item => {
@@ -4961,6 +4963,8 @@ function renderTrash(container) {
           sub = `<div style="font-size:11px;color:var(--text-faint);direction:ltr;text-align:right;">${escapeHTML(item.url)}</div>`;
         } else if (item.item_type === 'comment' && item.email) {
           sub = `<div style="font-size:11px;color:var(--text-faint);">${escapeHTML(item.email)}</div>`;
+        } else if (item.item_type === 'subscriber' && item.sub_name) {
+          sub = `<div style="font-size:11px;color:var(--text-faint);">${escapeHTML(item.sub_name)}</div>`;
         }
 
         return `<tr>

@@ -30,11 +30,13 @@ function email_ensure_schema(PDO $pdo): void
               `ip_hash` CHAR(64) DEFAULT NULL,
               `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
               `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              `deleted_at` TIMESTAMP NULL DEFAULT NULL,
               PRIMARY KEY (`id`),
               UNIQUE KEY `uq_email_sub` (`email`),
               KEY `idx_email_sub_source` (`source`),
               KEY `idx_email_sub_status` (`status`),
-              KEY `idx_email_sub_delivery` (`last_email_status`)
+              KEY `idx_email_sub_delivery` (`last_email_status`),
+              KEY `idx_email_sub_deleted` (`deleted_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
         $cols = $pdo->query("SHOW COLUMNS FROM `email_subscribers`")->fetchAll(PDO::FETCH_COLUMN);
@@ -46,6 +48,13 @@ function email_ensure_schema(PDO $pdo): void
                 ADD COLUMN `last_email_error` VARCHAR(255) DEFAULT NULL AFTER `last_email_id`,
                 ADD COLUMN `last_email_at` DATETIME DEFAULT NULL AFTER `last_email_error`,
                 ADD KEY `idx_email_sub_delivery` (`last_email_status`)
+            ");
+        }
+        if (is_array($cols) && !in_array('deleted_at', $cols, true)) {
+            $pdo->exec("
+                ALTER TABLE `email_subscribers`
+                ADD COLUMN `deleted_at` TIMESTAMP NULL DEFAULT NULL AFTER `updated_at`,
+                ADD KEY `idx_email_sub_deleted` (`deleted_at`)
             ");
         }
         $pdo->exec("
@@ -128,6 +137,25 @@ function email_is_quota_error(string $msg, int $httpCode = 0): bool
     }
     $low = strtolower($msg);
     return str_contains($low, 'daily email sending quota') || str_contains($low, 'quota') || str_contains($low, 'rate limit');
+}
+
+function email_is_recipient_inactive(PDO $pdo, string $email): bool
+{
+    $email = strtolower(trim($email));
+    if ($email === '') {
+        return true;
+    }
+    try {
+        $stmt = $pdo->prepare("SELECT status, deleted_at FROM email_subscribers WHERE email = ? LIMIT 1");
+        $stmt->execute([$email]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return false;
+        }
+        return ($row['status'] !== 'active') || ($row['deleted_at'] !== null);
+    } catch (Throwable $e) {
+        return false;
+    }
 }
 
 function email_get_settings_map(PDO $pdo): array
@@ -398,6 +426,9 @@ function resend_send_comment_thankyou(PDO $pdo, array $data): array
 
     $name = trim((string)($data['name'] ?? 'زائرنا الكريم'));
     $email = trim((string)($data['email'] ?? ''));
+    if (email_is_recipient_inactive($pdo, $email)) {
+        return ['success' => false, 'skipped' => true, 'error' => 'Recipient is inactive or deleted.'];
+    }
     $comment = trim((string)($data['comment'] ?? ''));
     $createdAt = trim((string)($data['created_at'] ?? date('Y-m-d H:i:s')));
     $postTitle = trim((string)($data['post_title'] ?? ''));
@@ -469,6 +500,9 @@ function resend_send_subscribe_thankyou(PDO $pdo, array $data): array
     }
 
     $email = trim((string)($data['email'] ?? ''));
+    if (email_is_recipient_inactive($pdo, $email)) {
+        return ['success' => false, 'skipped' => true, 'error' => 'Recipient is inactive or deleted.'];
+    }
     $name = trim((string)($data['name'] ?? ''));
     $greeting = $name !== '' ? "أهلاً بك، {$name}!" : 'شكراً لاشتراكك معنا!';
     $siteName = $cfg['site_name'] !== '' ? $cfg['site_name'] : 'أخبار المغرب - 9sty.com';
@@ -511,7 +545,7 @@ function resend_send_new_post_to_subscribers(PDO $pdo, array $post): array
         return ['success' => false, 'sent' => 0, 'queued' => 0, 'error' => 'مفتاح Resend API غير مضبوط.'];
     }
 
-    $emails = $pdo->query("SELECT email FROM email_subscribers WHERE status = 'active' AND email != ''")->fetchAll(PDO::FETCH_COLUMN);
+    $emails = $pdo->query("SELECT email FROM email_subscribers WHERE status = 'active' AND deleted_at IS NULL AND email != ''")->fetchAll(PDO::FETCH_COLUMN);
     $emails = array_values(array_unique(array_filter(array_map(fn($e) => strtolower(trim((string)$e)), $emails), fn($e) => filter_var($e, FILTER_VALIDATE_EMAIL))));
     if (empty($emails)) {
         return ['success' => true, 'sent' => 0, 'queued' => 0, 'message' => 'لا يوجد مشتركون نشطون حالياً.'];
@@ -619,7 +653,12 @@ function email_process_queue(PDO $pdo, ?int $maxBatch = null): array
 
     foreach (array_chunk($rows, 100) as $chunk) {
         $batchPayload = [];
+        $activeChunk = [];
         foreach ($chunk as $r) {
+            if (email_is_recipient_inactive($pdo, (string)$r['to_email'])) {
+                $updFail->execute(['تم تخطي المستلم (غير نشط أو محذوف)', (int)$r['id']]);
+                continue;
+            }
             $item = [
                 'from' => $from,
                 'to' => [$r['to_email']],
@@ -630,6 +669,10 @@ function email_process_queue(PDO $pdo, ?int $maxBatch = null): array
                 $item['text'] = $r['text_body'];
             }
             $batchPayload[] = $item;
+            $activeChunk[] = $r;
+        }
+        if (empty($batchPayload)) {
+            continue;
         }
 
         $ch = curl_init('https://api.resend.com/emails/batch');
@@ -652,13 +695,13 @@ function email_process_queue(PDO $pdo, ?int $maxBatch = null): array
         $decoded = $resp !== false ? json_decode((string)$resp, true) : null;
         if ($resp !== false && $httpCode >= 200 && $httpCode < 300) {
             $batchIds = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
-            foreach ($chunk as $idx => $r) {
+            foreach ($activeChunk as $idx => $r) {
                 $eid = isset($batchIds[$idx]['id']) ? (string)$batchIds[$idx]['id'] : null;
                 $updSent->execute([$eid, (int)$r['id']]);
                 email_record_delivery($pdo, $r['to_email'], 'sent', $eid, null);
             }
-            $sent += count($chunk);
-            email_increment_daily_sent($pdo, count($chunk));
+            $sent += count($activeChunk);
+            email_increment_daily_sent($pdo, count($activeChunk));
         } else {
             $errMsg = is_array($decoded) && !empty($decoded['message'])
                 ? (string)$decoded['message']
@@ -669,7 +712,7 @@ function email_process_queue(PDO $pdo, ?int $maxBatch = null): array
                 $quotaHit = true;
                 break; // Keep remaining rows as 'pending' for tomorrow
             }
-            foreach ($chunk as $r) {
+            foreach ($activeChunk as $r) {
                 $updFail->execute([mb_substr($errMsg, 0, 250), (int)$r['id']]);
                 email_record_delivery($pdo, $r['to_email'], 'failed', null, $errMsg);
             }
@@ -842,6 +885,7 @@ function email_collect_subscriber(
                     UPDATE email_subscribers
                     SET source = ?,
                         status = 'active',
+                        deleted_at = NULL,
                         name = COALESCE(NULLIF(?, ''), name),
                         post_id = COALESCE(post_id, ?)
                     WHERE id = ?

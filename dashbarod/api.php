@@ -2963,9 +2963,28 @@ case 'list_trash':
         } catch (Exception $e) {}
     }
 
+    // Email Subscribers
+    if (in_array($type, ['all', 'subscriber'], true)) {
+        try {
+            require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
+            $where = ["deleted_at IS NOT NULL"];
+            $params = [];
+            if ($search) { $where[] = "(email LIKE ? OR name LIKE ?)"; $params[] = "%$search%"; $params[] = "%$search%"; }
+            $w = implode(' AND ', $where);
+            $s = $pdo->prepare("SELECT id, email AS name, name AS sub_name, source, created_at, deleted_at FROM email_subscribers WHERE $w ORDER BY deleted_at DESC LIMIT 500");
+            $s->execute($params);
+            foreach ($s->fetchAll() as $row) {
+                $row['item_type'] = 'subscriber';
+                $row['type_label'] = 'مشترك بريد';
+                $all[] = $row;
+            }
+        } catch (Exception $e) {}
+    }
+
     usort($all, fn($a, $b) => strcmp($b['deleted_at'] ?? '', $a['deleted_at'] ?? ''));
 
-    $counts = ['all' => count($all), 'post' => 0, 'short_post' => 0, 'comment' => 0, 'short_link' => 0, 'banner' => 0];
+    $counts = ['all' => count($all), 'post' => 0, 'short_post' => 0, 'comment' => 0, 'short_link' => 0, 'banner' => 0, 'subscriber' => 0];
     foreach ($all as $i) $counts[$i['item_type']] = ($counts[$i['item_type']] ?? 0) + 1;
 
     $items = array_slice($all, $offset, $per);
@@ -2981,7 +3000,7 @@ case 'list_trash':
 case 'restore_trash':
     $itemType = $_POST['item_type'] ?? '';
     $id = (int)($_POST['id'] ?? 0);
-    $map = ['post' => 'news_posts', 'short_post' => 'news_posts', 'comment' => 'news_comments', 'short_link' => 'short_links', 'banner' => '9s_custom_banners'];
+    $map = ['post' => 'news_posts', 'short_post' => 'news_posts', 'comment' => 'news_comments', 'short_link' => 'short_links', 'banner' => '9s_custom_banners', 'subscriber' => 'email_subscribers'];
     if (!isset($map[$itemType]) || !$id) { echo json_encode(['success' => false, 'message' => 'بيانات غير صحيحة']); break; }
     try {
         $pdo->prepare("UPDATE `{$map[$itemType]}` SET deleted_at = NULL WHERE id = ?")->execute([$id]);
@@ -2994,7 +3013,7 @@ case 'restore_trash':
 case 'delete_forever':
     $itemType = $_POST['item_type'] ?? '';
     $id = (int)($_POST['id'] ?? 0);
-    $map = ['post' => 'news_posts', 'short_post' => 'news_posts', 'comment' => 'news_comments', 'short_link' => 'short_links', 'banner' => '9s_custom_banners'];
+    $map = ['post' => 'news_posts', 'short_post' => 'news_posts', 'comment' => 'news_comments', 'short_link' => 'short_links', 'banner' => '9s_custom_banners', 'subscriber' => 'email_subscribers'];
     if (!isset($map[$itemType]) || !$id) { echo json_encode(['success' => false, 'message' => 'بيانات غير صحيحة']); break; }
     try {
         // لو كان بنر → حذف الصورة من السيرفر اختياري
@@ -3016,7 +3035,7 @@ case 'delete_forever':
 
 case 'empty_trash':
     $deleted = 0;
-    foreach (['news_comments', 'short_links', '9s_custom_banners'] as $tbl) {
+    foreach (['news_comments', 'short_links', '9s_custom_banners', 'email_subscribers'] as $tbl) {
         try { $deleted += (int)$pdo->exec("DELETE FROM `$tbl` WHERE deleted_at IS NOT NULL"); } catch (Exception $e) {}
     }
     try { $deleted += (int)$pdo->exec("DELETE FROM news_posts WHERE deleted_at IS NOT NULL"); } catch (Exception $e) {}
@@ -3184,7 +3203,7 @@ case 'empty_trash':
             $status = trim((string)($_GET['status'] ?? ''));
             $delivery = trim((string)($_GET['delivery'] ?? ''));
 
-            $where = ['1=1'];
+            $where = ['s.deleted_at IS NULL'];
             $params = [];
             if ($search !== '') {
                 $where[] = '(s.email LIKE ? OR s.name LIKE ?)';
@@ -3235,6 +3254,7 @@ case 'empty_trash':
                        SUM(CASE WHEN last_email_status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
                        SUM(CASE WHEN last_email_status IN ('failed','bounced','complained','canceled') THEN 1 ELSE 0 END) AS failed_count
                 FROM email_subscribers
+                WHERE deleted_at IS NULL
             ")->fetch() ?: ['total' => 0, 'from_subscribe' => 0, 'from_comment' => 0, 'from_both' => 0, 'active_count' => 0, 'delivered_count' => 0, 'sent_count' => 0, 'failed_count' => 0];
 
             $quota = email_get_daily_quota($pdo);
@@ -3282,13 +3302,21 @@ case 'empty_trash':
             break;
 
         case 'delete_email_subscriber':
+            require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
             $id = (int)($_POST['id'] ?? 0);
             if ($id <= 0) {
                 echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
                 break;
             }
-            $pdo->prepare("DELETE FROM email_subscribers WHERE id = ?")->execute([$id]);
-            echo json_encode(['success' => true, 'message' => 'تم حذف البريد الإلكتروني بنجاح.']);
+            $emStmt = $pdo->prepare("SELECT email FROM email_subscribers WHERE id = ? LIMIT 1");
+            $emStmt->execute([$id]);
+            $subEmail = (string)($emStmt->fetchColumn() ?: '');
+            $pdo->prepare("UPDATE email_subscribers SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL")->execute([$id]);
+            if ($subEmail !== '') {
+                $pdo->prepare("DELETE FROM email_queue WHERE to_email = ? AND status = 'pending'")->execute([strtolower(trim($subEmail))]);
+            }
+            echo json_encode(['success' => true, 'message' => 'تم نقل البريد الإلكتروني إلى سلة المهملات.']);
             break;
 
         case 'refresh_subscriber_email_status':
@@ -3311,7 +3339,7 @@ case 'empty_trash':
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
             fputcsv($out, ['ID', 'Email', 'Name', 'Source', 'Status', 'Last Email Status', 'Last Email At', 'Last Email Error', 'Created At']);
-            $rows = $pdo->query("SELECT id, email, name, source, status, last_email_status, last_email_at, last_email_error, created_at FROM email_subscribers ORDER BY id DESC");
+            $rows = $pdo->query("SELECT id, email, name, source, status, last_email_status, last_email_at, last_email_error, created_at FROM email_subscribers WHERE deleted_at IS NULL ORDER BY id DESC");
             while ($r = $rows->fetch(PDO::FETCH_ASSOC)) {
                 fputcsv($out, [$r['id'], $r['email'], $r['name'], $r['source'], $r['status'], $r['last_email_status'], $r['last_email_at'], $r['last_email_error'], $r['created_at']]);
             }
