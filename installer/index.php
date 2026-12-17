@@ -317,13 +317,18 @@ function installer_ensure_default_schema(mysqli $db): array
             `source` ENUM('subscribe','comment','both') NOT NULL DEFAULT 'subscribe',
             `post_id` INT UNSIGNED DEFAULT NULL,
             `status` ENUM('active','unsubscribed') NOT NULL DEFAULT 'active',
+            `last_email_status` VARCHAR(30) DEFAULT NULL,
+            `last_email_id` VARCHAR(100) DEFAULT NULL,
+            `last_email_error` VARCHAR(255) DEFAULT NULL,
+            `last_email_at` DATETIME DEFAULT NULL,
             `ip_hash` CHAR(64) DEFAULT NULL,
             `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (`id`),
             UNIQUE KEY `uq_email_sub` (`email`),
             KEY `idx_email_sub_source` (`source`),
-            KEY `idx_email_sub_status` (`status`)
+            KEY `idx_email_sub_status` (`status`),
+            KEY `idx_email_sub_delivery` (`last_email_status`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
     ];
 

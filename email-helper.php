@@ -237,11 +237,13 @@ function resend_send_email(PDO $pdo, string $to, string $subject, string $html, 
 
     if ($responseBody === false) {
         error_log('[resend-curl] ' . $curlErr);
+        email_record_delivery($pdo, $to, 'failed', null, 'فشل الاتصال بـ Resend: ' . $curlErr);
         return ['success' => false, 'id' => null, 'error' => 'فشل الاتصال بـ Resend: ' . $curlErr];
     }
 
     $decoded = json_decode((string)$responseBody, true);
     if ($httpCode >= 200 && $httpCode < 300 && !empty($decoded['id'])) {
+        email_record_delivery($pdo, $to, 'sent', (string)$decoded['id'], null);
         return ['success' => true, 'id' => (string)$decoded['id'], 'error' => null];
     }
 
@@ -249,6 +251,7 @@ function resend_send_email(PDO $pdo, string $to, string $subject, string $html, 
         ? (string)$decoded['message']
         : ('HTTP ' . $httpCode);
     error_log('[resend-api] ' . $errMsg);
+    email_record_delivery($pdo, $to, 'failed', null, $errMsg);
     return ['success' => false, 'id' => null, 'error' => $errMsg];
 }
 
@@ -452,17 +455,141 @@ HTML;
             CURLOPT_POSTFIELDS => json_encode($batchPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
         $resp = curl_exec($ch);
+        $curlErr = curl_error($ch);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
+        $decoded = $resp !== false ? json_decode((string)$resp, true) : null;
         if ($resp !== false && $httpCode >= 200 && $httpCode < 300) {
             $sent += count($chunk);
+            $batchIds = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+            foreach ($chunk as $idx => $rcptEmail) {
+                $eid = isset($batchIds[$idx]['id']) ? (string)$batchIds[$idx]['id'] : null;
+                email_record_delivery($pdo, $rcptEmail, 'sent', $eid, null);
+            }
         } else {
-            error_log('[resend-batch] HTTP ' . $httpCode . ' ' . (string)$resp);
+            $errMsg = is_array($decoded) && !empty($decoded['message'])
+                ? (string)$decoded['message']
+                : ($curlErr !== '' ? $curlErr : ('HTTP ' . $httpCode));
+            error_log('[resend-batch] ' . $errMsg);
+            foreach ($chunk as $rcptEmail) {
+                email_record_delivery($pdo, $rcptEmail, 'failed', null, $errMsg);
+            }
         }
     }
 
     return ['success' => $sent > 0, 'sent' => $sent, 'total' => count($emails)];
+}
+
+/**
+ * Record the latest Resend delivery status/id/error for a recipient email.
+ */
+function email_record_delivery(PDO $pdo, string $email, string $status, ?string $emailId = null, ?string $error = null): void
+{
+    $email = strtolower(trim($email));
+    if ($email === '') {
+        return;
+    }
+    $status = mb_substr(trim($status), 0, 30);
+    $errTrim = $error !== null ? mb_substr(trim($error), 0, 250) : null;
+    try {
+        $stmt = $pdo->prepare("
+            UPDATE email_subscribers
+            SET last_email_status = ?,
+                last_email_id = COALESCE(?, last_email_id),
+                last_email_error = ?,
+                last_email_at = NOW()
+            WHERE email = ?
+        ");
+        $stmt->execute([$status, $emailId, $errTrim, $email]);
+    } catch (Throwable $e) {
+        error_log('[email-record-delivery] ' . $e->getMessage());
+    }
+}
+
+/**
+ * Query Resend GET /emails/{id} to fetch the live delivery event (delivered, bounced, complained, etc.).
+ */
+function resend_refresh_email_status(PDO $pdo, int $subscriberId): array
+{
+    $cfg = email_get_settings_map($pdo);
+    $apiKey = $cfg['resend_api_key'];
+    if ($apiKey === '') {
+        return ['success' => false, 'message' => 'مفتاح Resend API غير مضبوط.'];
+    }
+    if (!function_exists('curl_init')) {
+        return ['success' => false, 'message' => 'امتداد cURL غير متوفر.'];
+    }
+
+    $stmt = $pdo->prepare("SELECT id, email, last_email_id FROM email_subscribers WHERE id = ? LIMIT 1");
+    $stmt->execute([$subscriberId]);
+    $row = $stmt->fetch();
+    if (!$row || empty($row['last_email_id'])) {
+        return ['success' => false, 'message' => 'لا يوجد معرف رسالة Resend لهذا البريد بعد.'];
+    }
+
+    $emailId = trim((string)$row['last_email_id']);
+    $ch = curl_init('https://api.resend.com/emails/' . rawurlencode($emailId));
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey],
+    ]);
+    $body = curl_exec($ch);
+    $err = curl_error($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($body === false) {
+        return ['success' => false, 'message' => 'فشل الاتصال بـ Resend: ' . $err];
+    }
+
+    $decoded = json_decode((string)$body, true);
+    if ($code >= 200 && $code < 300 && is_array($decoded)) {
+        $lastEvent = trim((string)($decoded['last_event'] ?? 'sent'));
+        if ($lastEvent === '') {
+            $lastEvent = 'sent';
+        }
+        $errMsg = in_array($lastEvent, ['bounced', 'complained', 'failed', 'canceled'], true)
+            ? ('Resend event: ' . $lastEvent)
+            : null;
+        $upd = $pdo->prepare("UPDATE email_subscribers SET last_email_status = ?, last_email_error = ? WHERE id = ?");
+        $upd->execute([mb_substr($lastEvent, 0, 30), $errMsg, $subscriberId]);
+        return ['success' => true, 'status' => $lastEvent, 'message' => 'تم تحديث الحالة: ' . $lastEvent];
+    }
+
+    $msg = is_array($decoded) && !empty($decoded['message']) ? (string)$decoded['message'] : ('HTTP ' . $code);
+    return ['success' => false, 'message' => 'فشل جلب الحالة: ' . $msg];
+}
+
+/**
+ * Refresh recent sent/delayed Resend email statuses (up to $limit rows).
+ */
+function resend_refresh_recent_statuses(PDO $pdo, int $limit = 15): array
+{
+    $limit = max(1, min(30, $limit));
+    $rows = $pdo->query("
+        SELECT id FROM email_subscribers
+        WHERE last_email_id IS NOT NULL AND last_email_id != ''
+          AND (last_email_status IS NULL OR last_email_status IN ('sent', 'delivery_delayed'))
+        ORDER BY last_email_at DESC
+        LIMIT $limit
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    if (empty($rows)) {
+        return ['success' => true, 'updated' => 0, 'message' => 'لا توجد رسائل قيد الانتظار للتحديث.'];
+    }
+
+    $updated = 0;
+    foreach ($rows as $sid) {
+        $r = resend_refresh_email_status($pdo, (int)$sid);
+        if (!empty($r['success'])) {
+            $updated++;
+        }
+    }
+
+    return ['success' => true, 'updated' => $updated, 'message' => 'تم تحديث حالة ' . $updated . ' رسالة من Resend.'];
 }
 
 /**

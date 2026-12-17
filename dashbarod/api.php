@@ -3174,6 +3174,7 @@ case 'empty_trash':
             $search = trim((string)($_GET['search'] ?? ''));
             $source = trim((string)($_GET['source'] ?? ''));
             $status = trim((string)($_GET['status'] ?? ''));
+            $delivery = trim((string)($_GET['delivery'] ?? ''));
 
             $where = ['1=1'];
             $params = [];
@@ -3190,6 +3191,14 @@ case 'empty_trash':
                 $where[] = 's.status = ?';
                 $params[] = $status;
             }
+            if ($delivery === 'none') {
+                $where[] = '(s.last_email_status IS NULL OR s.last_email_status = "")';
+            } elseif ($delivery === 'failed') {
+                $where[] = "s.last_email_status IN ('failed', 'bounced', 'complained', 'canceled')";
+            } elseif (in_array($delivery, ['delivered', 'sent', 'delivery_delayed'], true)) {
+                $where[] = 's.last_email_status = ?';
+                $params[] = $delivery;
+            }
 
             $wSql = implode(' AND ', $where);
             $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM email_subscribers s WHERE $wSql");
@@ -3197,7 +3206,9 @@ case 'empty_trash':
             $total = (int)$cntStmt->fetchColumn();
 
             $stmt = $pdo->prepare("
-                SELECT s.id, s.email, s.name, s.source, s.post_id, s.status, s.created_at, p.title AS post_title
+                SELECT s.id, s.email, s.name, s.source, s.post_id, s.status,
+                       s.last_email_status, s.last_email_id, s.last_email_error, s.last_email_at,
+                       s.created_at, p.title AS post_title
                 FROM email_subscribers s
                 LEFT JOIN news_posts p ON p.id = s.post_id
                 WHERE $wSql
@@ -3211,9 +3222,12 @@ case 'empty_trash':
                        SUM(CASE WHEN source = 'subscribe' THEN 1 ELSE 0 END) AS from_subscribe,
                        SUM(CASE WHEN source = 'comment' THEN 1 ELSE 0 END) AS from_comment,
                        SUM(CASE WHEN source = 'both' THEN 1 ELSE 0 END) AS from_both,
-                       SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_count
+                       SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_count,
+                       SUM(CASE WHEN last_email_status = 'delivered' THEN 1 ELSE 0 END) AS delivered_count,
+                       SUM(CASE WHEN last_email_status = 'sent' THEN 1 ELSE 0 END) AS sent_count,
+                       SUM(CASE WHEN last_email_status IN ('failed','bounced','complained','canceled') THEN 1 ELSE 0 END) AS failed_count
                 FROM email_subscribers
-            ")->fetch() ?: ['total' => 0, 'from_subscribe' => 0, 'from_comment' => 0, 'from_both' => 0, 'active_count' => 0];
+            ")->fetch() ?: ['total' => 0, 'from_subscribe' => 0, 'from_comment' => 0, 'from_both' => 0, 'active_count' => 0, 'delivered_count' => 0, 'sent_count' => 0, 'failed_count' => 0];
 
             echo json_encode([
                 'success' => true,
@@ -3248,6 +3262,16 @@ case 'empty_trash':
             echo json_encode(['success' => true, 'message' => 'تم حذف البريد الإلكتروني بنجاح.']);
             break;
 
+        case 'refresh_subscriber_email_status':
+            require_once __DIR__ . '/../email-helper.php';
+            $id = (int)($_POST['id'] ?? 0);
+            if ($id > 0) {
+                echo json_encode(resend_refresh_email_status($pdo, $id));
+            } else {
+                echo json_encode(resend_refresh_recent_statuses($pdo, 15));
+            }
+            break;
+
         case 'export_email_subscribers':
             require_once __DIR__ . '/../email-helper.php';
             email_sync_from_comments($pdo);
@@ -3255,10 +3279,10 @@ case 'empty_trash':
             header('Content-Disposition: attachment; filename="9sty-email-subscribers-' . date('Y-m-d') . '.csv"');
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['ID', 'Email', 'Name', 'Source', 'Status', 'Created At']);
-            $rows = $pdo->query("SELECT id, email, name, source, status, created_at FROM email_subscribers ORDER BY id DESC");
+            fputcsv($out, ['ID', 'Email', 'Name', 'Source', 'Status', 'Last Email Status', 'Last Email At', 'Last Email Error', 'Created At']);
+            $rows = $pdo->query("SELECT id, email, name, source, status, last_email_status, last_email_at, last_email_error, created_at FROM email_subscribers ORDER BY id DESC");
             while ($r = $rows->fetch(PDO::FETCH_ASSOC)) {
-                fputcsv($out, [$r['id'], $r['email'], $r['name'], $r['source'], $r['status'], $r['created_at']]);
+                fputcsv($out, [$r['id'], $r['email'], $r['name'], $r['source'], $r['status'], $r['last_email_status'], $r['last_email_at'], $r['last_email_error'], $r['created_at']]);
             }
             fclose($out);
             exit;

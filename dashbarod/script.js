@@ -3816,7 +3816,7 @@ function testResendEmail() {
 }
 
 // ---------- Email Subscribers & Commenters ----------
-var subscribersState = { search: '', source: '', status: '', timer: null };
+var subscribersState = { search: '', source: '', status: '', delivery: '', timer: null };
 
 function onSubscribersSearch(val) {
   subscribersState.search = val;
@@ -3837,7 +3837,8 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
     sync: page === 1 && !keepSearchFocus ? '1' : '0',
     search: subscribersState.search,
     source: subscribersState.source,
-    status: subscribersState.status
+    status: subscribersState.status,
+    delivery: subscribersState.delivery
   });
 
   fetch('api.php?' + params.toString())
@@ -3858,8 +3859,28 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
         unsubscribed: '<span class="badge archived">ملغى</span>'
       };
 
+      const renderDeliveryBadge = (sub) => {
+        const ds = sub.last_email_status || '';
+        const err = sub.last_email_error ? escapeHTML(sub.last_email_error) : '';
+        if (!ds) {
+          return '<span style="color:var(--text-faint); font-size:12px;">— لم يُرسل بعد</span>';
+        }
+        if (ds === 'delivered') {
+          return '<span class="badge published" title="تم التوصيل عبر Resend">✅ تم التوصيل</span>';
+        }
+        if (ds === 'sent') {
+          return '<span class="badge" style="background:#dbeafe;color:#1d4ed8;" title="تم الإرسال إلى Resend">📤 مُرسل</span>';
+        }
+        if (ds === 'delivery_delayed') {
+          return '<span class="badge draft" title="تأخير مؤقت في التسليم">⏳ متأخر</span>';
+        }
+        return `<span class="badge" style="background:#fee2e2;color:#b91c1c;" title="${err || escapeHTML(ds)}">❌ فشل (${escapeHTML(ds)})</span>${err ? `<div style="font-size:10.5px;color:#b91c1c;margin-top:3px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${err}">${err}</div>` : ''}`;
+      };
+
       let rows = '';
       (data.subscribers || []).forEach(sub => {
+        const toggleIcon = sub.status === 'active' ? 'user-x' : 'user-check';
+        const toggleTitle = sub.status === 'active' ? 'إلغاء التفعيل' : 'إعادة التفعيل';
         rows += `
           <tr>
             <td style="color:var(--text-muted); font-weight:600;">#${sub.id}</td>
@@ -3867,12 +3888,14 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
             <td>${escapeHTML(sub.name || '—')}</td>
             <td>${sourceLabel[sub.source] || escapeHTML(sub.source)}</td>
             <td>${statusLabel[sub.status] || escapeHTML(sub.status)}</td>
-            <td style="max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(sub.post_title || '—')}</td>
+            <td>${renderDeliveryBadge(sub)}</td>
+            <td style="max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(sub.post_title || '—')}</td>
             <td style="color:var(--text-muted); font-size:12px;">${escapeHTML(sub.created_at || '')}</td>
             <td>
-              <div style="display:flex; gap:6px;">
-                <button class="btn-icon" title="تغيير الحالة" onclick="toggleSubscriberStatus(${sub.id}, ${page})"><i data-lucide="refresh-cw"></i></button>
-                <button class="btn-icon danger" title="حذف" onclick="deleteSubscriber(${sub.id}, ${page})"><i data-lucide="trash-2"></i></button>
+              <div class="table-actions">
+                ${sub.last_email_id ? `<button class="act-btn" title="تحديث حالة Resend" onclick="refreshSubscriberEmailStatus(${sub.id}, ${page})"><i data-lucide="activity"></i></button>` : ''}
+                <button class="act-btn warn" title="${toggleTitle}" onclick="toggleSubscriberStatus(${sub.id}, ${page})"><i data-lucide="${toggleIcon}"></i></button>
+                <button class="act-btn del" title="حذف" onclick="deleteSubscriber(${sub.id}, ${page})"><i data-lucide="trash-2"></i></button>
               </div>
             </td>
           </tr>`;
@@ -3881,38 +3904,50 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
       container.innerHTML = `
         <div class="stats-grid" style="margin-bottom:20px;">
           <div class="stat-card"><div class="stat-label">إجمالي الإيميلات</div><div class="stat-value">${Number(st.total || 0).toLocaleString()}</div></div>
-          <div class="stat-card"><div class="stat-label">اشتراكات مباشرة</div><div class="stat-value">${Number(st.from_subscribe || 0).toLocaleString()}</div></div>
-          <div class="stat-card"><div class="stat-label">من التعليقات</div><div class="stat-value">${Number(st.from_comment || 0).toLocaleString()}</div></div>
-          <div class="stat-card"><div class="stat-label">النشطون</div><div class="stat-value">${Number(st.active_count || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">تم التوصيل (Delivered)</div><div class="stat-value" style="color:#0f766e;">${Number(st.delivered_count || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">مُرسل (قيد التحقق)</div><div class="stat-value" style="color:#1d4ed8;">${Number(st.sent_count || 0).toLocaleString()}</div></div>
+          <div class="stat-card"><div class="stat-label">فشل / مرتد</div><div class="stat-value" style="color:#b91c1c;">${Number(st.failed_count || 0).toLocaleString()}</div></div>
         </div>
         <div class="card">
           <div class="card-header" style="flex-wrap:wrap; gap:12px;">
             <h2>قاعدة بيانات البريد الإلكتروني <span style="color:var(--text-muted); font-size:13px;">(${data.pagination.total})</span></h2>
-            <a class="btn" href="api.php?action=export_email_subscribers" target="_blank">
-              <i data-lucide="download"></i> تصدير CSV
-            </a>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="refreshSubscriberEmailStatus(0, ${page})">
+                <i data-lucide="refresh-cw"></i> تحديث حالات Resend
+              </button>
+              <a class="btn" href="api.php?action=export_email_subscribers" target="_blank">
+                <i data-lucide="download"></i> تصدير CSV
+              </a>
+            </div>
           </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
-            <input type="text" id="subscribers-search" class="form-control" style="flex:1; min-width:220px;" placeholder="بحث بالبريد أو الاسم..." value="${escapeHTML(subscribersState.search)}" oninput="onSubscribersSearch(this.value)">
-            <select class="form-control" style="width:auto; min-width:150px;" onchange="subscribersState.source=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
+            <input type="text" id="subscribers-search" class="form-control" style="flex:1; min-width:200px;" placeholder="بحث بالبريد أو الاسم..." value="${escapeHTML(subscribersState.search)}" oninput="onSubscribersSearch(this.value)">
+            <select class="form-control" style="width:auto; min-width:140px;" onchange="subscribersState.source=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
               <option value="">كل المصادر</option>
               <option value="subscribe" ${subscribersState.source === 'subscribe' ? 'selected' : ''}>اشتراك مباشر</option>
               <option value="comment" ${subscribersState.source === 'comment' ? 'selected' : ''}>من تعليق</option>
               <option value="both" ${subscribersState.source === 'both' ? 'selected' : ''}>تعليق + اشتراك</option>
             </select>
-            <select class="form-control" style="width:auto; min-width:140px;" onchange="subscribersState.status=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
+            <select class="form-control" style="width:auto; min-width:130px;" onchange="subscribersState.status=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
               <option value="">كل الحالات</option>
               <option value="active" ${subscribersState.status === 'active' ? 'selected' : ''}>نشط</option>
               <option value="unsubscribed" ${subscribersState.status === 'unsubscribed' ? 'selected' : ''}>ملغى</option>
+            </select>
+            <select class="form-control" style="width:auto; min-width:150px;" onchange="subscribersState.delivery=this.value; renderSubscribers(document.getElementById('main-content'), 1)">
+              <option value="">كل حالات الإرسال</option>
+              <option value="delivered" ${subscribersState.delivery === 'delivered' ? 'selected' : ''}>تم التوصيل</option>
+              <option value="sent" ${subscribersState.delivery === 'sent' ? 'selected' : ''}>مُرسل (قيد التحقق)</option>
+              <option value="failed" ${subscribersState.delivery === 'failed' ? 'selected' : ''}>فشل / مرتد</option>
+              <option value="none" ${subscribersState.delivery === 'none' ? 'selected' : ''}>لم يُرسل بعد</option>
             </select>
           </div>
           <div class="table-responsive">
             <table>
               <thead><tr>
-                <th>ID</th><th>البريد الإلكتروني</th><th>الاسم</th><th>المصدر</th><th>الحالة</th><th>المقال</th><th>التاريخ</th><th>إجراءات</th>
+                <th>ID</th><th>البريد الإلكتروني</th><th>الاسم</th><th>المصدر</th><th>الاشتراك</th><th>حالة Resend</th><th>المقال</th><th>التاريخ</th><th>إجراءات</th>
               </tr></thead>
               <tbody>
-                ${rows || `<tr><td colspan="8"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد عناوين بريد إلكتروني بعد</p></div></td></tr>`}
+                ${rows || `<tr><td colspan="9"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد عناوين بريد إلكتروني بعد</p></div></td></tr>`}
               </tbody>
             </table>
           </div>
@@ -3933,6 +3968,19 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
     .catch(() => {
       container.innerHTML = `<div class="error-msg">تعذّر جلب قائمة المشتركين</div>`;
     });
+}
+
+function refreshSubscriberEmailStatus(id, page) {
+  const fd = new FormData();
+  if (id > 0) fd.append('id', String(id));
+  showToast('جارٍ التحقق من حالة الإرسال في Resend...');
+  fetch('api.php?action=refresh_subscriber_email_status', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم التحديث', d.success ? 'success' : 'error');
+      if (d.success) renderSubscribers(document.getElementById('main-content'), page);
+    })
+    .catch(() => showToast('خطأ في الاتصال بـ Resend', 'error'));
 }
 
 function toggleSubscriberStatus(id, page) {
