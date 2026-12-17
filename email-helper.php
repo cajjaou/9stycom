@@ -6,6 +6,53 @@ declare(strict_types=1);
  * and email subscriber collection/notification helpers.
  */
 
+function email_ensure_schema(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    try {
+        $pdo->exec("
+            CREATE TABLE IF NOT EXISTS `email_subscribers` (
+              `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+              `email` VARCHAR(190) NOT NULL,
+              `name` VARCHAR(120) DEFAULT NULL,
+              `source` ENUM('subscribe','comment','both') NOT NULL DEFAULT 'subscribe',
+              `post_id` INT UNSIGNED DEFAULT NULL,
+              `status` ENUM('active','unsubscribed') NOT NULL DEFAULT 'active',
+              `last_email_status` VARCHAR(30) DEFAULT NULL,
+              `last_email_id` VARCHAR(100) DEFAULT NULL,
+              `last_email_error` VARCHAR(255) DEFAULT NULL,
+              `last_email_at` DATETIME DEFAULT NULL,
+              `ip_hash` CHAR(64) DEFAULT NULL,
+              `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (`id`),
+              UNIQUE KEY `uq_email_sub` (`email`),
+              KEY `idx_email_sub_source` (`source`),
+              KEY `idx_email_sub_status` (`status`),
+              KEY `idx_email_sub_delivery` (`last_email_status`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+        ");
+        $cols = $pdo->query("SHOW COLUMNS FROM `email_subscribers`")->fetchAll(PDO::FETCH_COLUMN);
+        if (is_array($cols) && !in_array('last_email_status', $cols, true)) {
+            $pdo->exec("
+                ALTER TABLE `email_subscribers`
+                ADD COLUMN `last_email_status` VARCHAR(30) DEFAULT NULL AFTER `status`,
+                ADD COLUMN `last_email_id` VARCHAR(100) DEFAULT NULL AFTER `last_email_status`,
+                ADD COLUMN `last_email_error` VARCHAR(255) DEFAULT NULL AFTER `last_email_id`,
+                ADD COLUMN `last_email_at` DATETIME DEFAULT NULL AFTER `last_email_error`,
+                ADD KEY `idx_email_sub_delivery` (`last_email_status`)
+            ");
+        }
+    } catch (Throwable $e) {
+        error_log('[email-schema] ' . $e->getMessage());
+    }
+}
+
 function email_get_settings_map(PDO $pdo): array
 {
     static $cache = null;
@@ -486,6 +533,7 @@ HTML;
  */
 function email_record_delivery(PDO $pdo, string $email, string $status, ?string $emailId = null, ?string $error = null): void
 {
+    email_ensure_schema($pdo);
     $email = strtolower(trim($email));
     if ($email === '') {
         return;
@@ -603,6 +651,7 @@ function email_collect_subscriber(
     ?int $postId = null,
     ?string $ipHash = null
 ): array {
+    email_ensure_schema($pdo);
     $email = strtolower(trim($email));
     $name = trim($name);
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -666,6 +715,7 @@ function email_collect_subscriber(
  */
 function email_sync_from_comments(PDO $pdo): void
 {
+    email_ensure_schema($pdo);
     try {
         $pdo->exec("
             INSERT IGNORE INTO email_subscribers (email, name, source, post_id, status, created_at)

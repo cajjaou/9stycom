@@ -3165,6 +3165,7 @@ case 'empty_trash':
 
         case 'get_email_subscribers':
             require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
             if ((int)($_GET['sync'] ?? 1) === 1) {
                 email_sync_from_comments($pdo);
             }
@@ -3264,6 +3265,7 @@ case 'empty_trash':
 
         case 'refresh_subscriber_email_status':
             require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
             $id = (int)($_POST['id'] ?? 0);
             if ($id > 0) {
                 echo json_encode(resend_refresh_email_status($pdo, $id));
@@ -3274,6 +3276,7 @@ case 'empty_trash':
 
         case 'export_email_subscribers':
             require_once __DIR__ . '/../email-helper.php';
+            email_ensure_schema($pdo);
             email_sync_from_comments($pdo);
             header('Content-Type: text/csv; charset=utf-8');
             header('Content-Disposition: attachment; filename="9sty-email-subscribers-' . date('Y-m-d') . '.csv"');
