@@ -332,6 +332,20 @@ function resend_check_status(PDO $pdo): array
     }
 
     $msg = is_array($decoded) && !empty($decoded['message']) ? (string)$decoded['message'] : ('HTTP ' . $code);
+    $errName = is_array($decoded) && !empty($decoded['name']) ? (string)$decoded['name'] : '';
+
+    // Resend "Sending access" keys are valid for /emails but restricted from reading /domains
+    if ($errName === 'restricted_api_key' || stripos($msg, 'restricted to only send emails') !== false) {
+        return [
+            'ok' => true,
+            'configured' => true,
+            'restricted_send_only' => true,
+            'domains_count' => null,
+            'verified_domains' => null,
+            'message' => 'Resend API متصل وجاهز للإرسال (مفتاح إرسال فقط Sending-Only).',
+        ];
+    }
+
     return ['ok' => false, 'configured' => true, 'message' => 'فشل التحقق من Resend API: ' . $msg];
 }
 
