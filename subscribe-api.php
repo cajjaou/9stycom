@@ -7,7 +7,11 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/errors.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 require_once __DIR__ . '/email-helper.php';
+
+$pdo = get_db();
+bot_guard_enforce($pdo, ['json' => true]);
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -33,10 +37,9 @@ if (mb_strlen($name) > 120) {
     $name = mb_substr($name, 0, 120);
 }
 
-$ip = (string)($_SERVER['REMOTE_ADDR'] ?? '');
+$ip = bot_guard_client_ip();
 $ipHash = $ip !== '' ? hash('sha256', $ip . '|9sty_email_sub') : null;
 
-$pdo = get_db();
 $res = email_collect_subscriber($pdo, $email, $name, 'subscribe', $postId, $ipHash);
 
 if (!$res['success']) {

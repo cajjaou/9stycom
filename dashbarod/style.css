@@ -2735,3 +2735,166 @@
     .dark-mode .google-preview-snippet {
       color: #bdc1c6;
     }
+
+    /* ================= OVERVIEW & BOT FIREWALL ENHANCEMENTS ================= */
+    .overview-panels-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      margin-top: 20px;
+    }
+    @media (max-width: 960px) {
+      .overview-panels-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+    .overview-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .overview-list-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      transition: border-color .15s;
+    }
+    .overview-list-item:hover {
+      border-color: var(--brand);
+    }
+    .overview-list-title {
+      font-weight: 600;
+      font-size: 13.5px;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 340px;
+    }
+    .overview-list-meta {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .overview-metric-pill {
+      font-family: var(--font-display);
+      font-weight: 800;
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--brand-50);
+      color: var(--brand-600);
+      border: 1px solid var(--brand-100);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    html.dark-mode .overview-metric-pill {
+      background: rgba(241, 208, 37, .14);
+      border-color: rgba(241, 208, 37, .28);
+    }
+
+    .bot-filter-banner {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-full);
+      background: var(--success-50);
+      color: #047857;
+      border: 1px solid var(--success-100);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    html.dark-mode .bot-filter-banner {
+      background: rgba(16, 185, 129, .14);
+      color: #34d399;
+      border-color: rgba(16, 185, 129, .3);
+    }
+
+    .badge-bot-good {
+      background: #dbeafe;
+      color: #1d4ed8;
+    }
+    .badge-bot-malicious {
+      background: var(--danger-50);
+      color: #dc2626;
+      border: 1px solid var(--danger-100);
+    }
+    .badge-bot-suspicious {
+      background: #fef3c7;
+      color: #b45309;
+    }
+    html.dark-mode .badge-bot-good {
+      background: rgba(59, 130, 246, .18);
+      color: #93c5fd;
+    }
+    html.dark-mode .badge-bot-malicious {
+      background: rgba(239, 68, 68, .18);
+      color: #fca5a5;
+      border-color: rgba(239, 68, 68, .3);
+    }
+    html.dark-mode .badge-bot-suspicious {
+      background: rgba(245, 158, 11, .18);
+      color: #fcd34d;
+    }
+
+    .firewall-settings-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .firewall-toggles-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .firewall-toggle-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .subtab-pills {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .subtab-pill {
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .subtab-pill.active {
+      background: var(--brand-grad);
+      color: #1c3452;
+      border-color: transparent;
+    }
+    .daily-totals-row td {
+      background: var(--surface-2);
+      font-weight: 800 !important;
+      border-top: 2px solid var(--border-strong);
+      color: var(--text);
+    }

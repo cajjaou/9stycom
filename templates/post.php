@@ -4,8 +4,10 @@
  * index.php ($article howa l post li ttal9a b slug).
  */
 
-// +1 view
-$pdo->prepare("UPDATE news_posts SET views = views + 1 WHERE id = ?")->execute([$article['id']]);
+// +1 view (humans only — bots filtered out by bot-guard.php)
+if (!function_exists('bot_guard_is_human') || bot_guard_is_human()) {
+    $pdo->prepare("UPDATE news_posts SET views = views + 1 WHERE id = ?")->execute([$article['id']]);
+}
 
 // content mkhzn text 3adi, les paragraphes mfarqin b \r\n
 $paragraphs = preg_split('/\r\n|\r|\n/', trim(strip_tags($article['content'], '<h2><h3><h4><h5><h6><a><ul><li><ol><p><br><strong><b><i><em><u><blockquote><code><pre><hr>')));

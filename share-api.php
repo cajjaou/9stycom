@@ -2,8 +2,16 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 
 header('Content-Type: application/json; charset=utf-8');
+
+$pdo = get_db();
+$guard = bot_guard_enforce($pdo, ['json' => true]);
+if (!empty($guard['is_bot'])) {
+    echo json_encode(['success' => true, 'filtered' => true]);
+    exit;
+}
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);

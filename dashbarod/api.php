@@ -17,7 +17,9 @@ if (!isset($_SESSION['admin_logged'])) {
 }
 
 require_once file_exists(__DIR__ . '/db.php') ? __DIR__ . '/db.php' : __DIR__ . '/../db.php';
+require_once __DIR__ . '/../bot-guard.php';
 $pdo = get_db();
+bot_guard_ensure_schema($pdo);
 $action = $_GET['action'] ?? ($_POST['action'] ?? '');
 
 // Release session file lock immediately for read operations so concurrent AJAX requests execute in true parallel
@@ -447,6 +449,77 @@ function generate_cat_slug($name, $pdo, $catId = null)
     return $slug;
 }
 
+/**
+ * Resolve all banner IDs/slugs (Custom Banners + JanaBio Products) to human-readable metadata.
+ */
+function get_banner_catalog_map(PDO $pdo): array
+{
+    static $map = null;
+    if ($map !== null) {
+        return $map;
+    }
+    $map = [];
+    try {
+        $rows = $pdo->query("SELECT id, slug, name, image, url, price, promo_price, is_active, created_at FROM 9s_custom_banners WHERE deleted_at IS NULL")->fetchAll();
+        foreach ($rows as $b) {
+            $img = trim((string) ($b['image'] ?? ''));
+            if ($img !== '' && !preg_match('#^https?://#i', $img)) {
+                $img = IMAGE_BASE_URL . ltrim($img, '/');
+            }
+            $entry = [
+                'id'          => (string) ($b['slug'] ?: ('cb_' . $b['id'])),
+                'db_id'       => (int) $b['id'],
+                'slug'        => (string) ($b['slug'] ?? ''),
+                'name'        => (string) $b['name'],
+                'image'       => $img,
+                'url'         => (string) ($b['url'] ?? ''),
+                'price'       => $b['price'],
+                'promo_price' => $b['promo_price'],
+                'is_active'   => (int) $b['is_active'],
+                'type'        => 'custom',
+                'type_label'  => 'بنر مخصص',
+            ];
+            if (!empty($b['slug'])) {
+                $map[(string) $b['slug']] = $entry;
+            }
+            $map['cb_' . $b['id']] = $entry;
+        }
+    } catch (Exception $e) {
+    }
+
+    try {
+        if (file_exists(__DIR__ . '/../janabio-products.php')) {
+            require_once __DIR__ . '/../janabio-products.php';
+            $jbProducts = get_janabio_products(false);
+            foreach ($jbProducts as $jp) {
+                if (!empty($jp['is_custom'])) {
+                    continue;
+                }
+                $pid = (string) ($jp['id'] ?? '');
+                if ($pid === '') {
+                    continue;
+                }
+                $map[$pid] = [
+                    'id'          => $pid,
+                    'db_id'       => null,
+                    'slug'        => $pid,
+                    'name'        => (string) ($jp['name'] ?? ('JanaBio #' . $pid)),
+                    'image'       => (string) ($jp['image'] ?? ''),
+                    'url'         => (string) ($jp['url'] ?? ''),
+                    'price'       => $jp['price'] ?? null,
+                    'promo_price' => $jp['promo_price'] ?? null,
+                    'is_active'   => !empty($jp['in_stock']) ? 1 : 0,
+                    'type'        => 'janabio',
+                    'type_label'  => 'JanaBio',
+                ];
+            }
+        }
+    } catch (Exception $e) {
+    }
+
+    return $map;
+}
+
 try {
     switch ($action) {
 
@@ -461,11 +534,19 @@ try {
             $c_end = $dateInfo['curr_end'];
             $p_start = $dateInfo['prev_start'];
             $p_end = $dateInfo['prev_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
+            $p_start_d = $dateInfo['prev_start_d'];
+            $p_end_d = $dateInfo['prev_end_d'];
+
             $trackCol = get_news_tracking_date_col($pdo);
             $adsTbl = get_ads_table($pdo);
             $adsCol = get_ads_source_col($pdo, $adsTbl);
+            $jbBotFilter = bot_sql_exclude_condition();
+            $ntBotFilter = bot_sql_exclude_condition('t');
+            $bannerMap = get_banner_catalog_map($pdo);
 
-            // 1. Articles / Posts (All-time + period) in 1 fast query
+            // 1. Regular Articles (post_type = 'article' or NULL/'') & Short Posts (post_type = 'post')
             $total_posts = 0;
             $total_published = 0;
             $total_draft = 0;
@@ -475,21 +556,34 @@ try {
             $max_views = 0;
             $curr_new_posts = 0;
             $prev_new_posts = 0;
+
+            $short_posts_total = 0;
+            $short_posts_published = 0;
+            $short_posts_views = 0;
+            $curr_new_short_posts = 0;
+            $prev_new_short_posts = 0;
+
             try {
                 $pStmt = $pdo->prepare("
                     SELECT 
-                        COUNT(*) AS total,
-                        SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published,
-                        SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft,
-                        SUM(CASE WHEN status = 'archived' THEN 1 ELSE 0 END) AS archived,
-                        COALESCE(SUM(views), 0) AS total_views,
-                        COALESCE(AVG(views), 0) AS avg_views,
-                        COALESCE(MAX(views), 0) AS max_views,
-                        SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_new,
-                        SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_new
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') THEN 1 ELSE 0 END) AS total,
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') AND status = 'published' THEN 1 ELSE 0 END) AS published,
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') AND status = 'draft' THEN 1 ELSE 0 END) AS draft,
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') AND status = 'archived' THEN 1 ELSE 0 END) AS archived,
+                        COALESCE(SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') THEN views ELSE 0 END), 0) AS total_views,
+                        COALESCE(AVG(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') THEN views END), 0) AS avg_views,
+                        COALESCE(MAX(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') THEN views END), 0) AS max_views,
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_new,
+                        SUM(CASE WHEN (post_type = 'article' OR post_type IS NULL OR post_type = '') AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_new,
+                        SUM(CASE WHEN post_type = 'post' THEN 1 ELSE 0 END) AS sp_total,
+                        SUM(CASE WHEN post_type = 'post' AND status = 'published' THEN 1 ELSE 0 END) AS sp_published,
+                        COALESCE(SUM(CASE WHEN post_type = 'post' THEN views ELSE 0 END), 0) AS sp_views,
+                        SUM(CASE WHEN post_type = 'post' AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS sp_curr_new,
+                        SUM(CASE WHEN post_type = 'post' AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS sp_prev_new
                     FROM news_posts
+                    WHERE deleted_at IS NULL
                 ");
-                $pStmt->execute([$c_start, $c_end, $p_start, $p_end]);
+                $pStmt->execute([$c_start, $c_end, $p_start, $p_end, $c_start, $c_end, $p_start, $p_end]);
                 $pData = $pStmt->fetch() ?: [];
 
                 $total_posts = (int) ($pData['total'] ?? 0);
@@ -501,48 +595,112 @@ try {
                 $max_views = (int) ($pData['max_views'] ?? 0);
                 $curr_new_posts = (int) ($pData['curr_new'] ?? 0);
                 $prev_new_posts = (int) ($pData['prev_new'] ?? 0);
+
+                $short_posts_total = (int) ($pData['sp_total'] ?? 0);
+                $short_posts_published = (int) ($pData['sp_published'] ?? 0);
+                $short_posts_views = (int) ($pData['sp_views'] ?? 0);
+                $curr_new_short_posts = (int) ($pData['sp_curr_new'] ?? 0);
+                $prev_new_short_posts = (int) ($pData['sp_prev_new'] ?? 0);
             } catch (Exception $e) {
             }
 
-            // 2. Views & Visits (From news_tracking)
-            $total_visits_all_time = 0;
-            $curr_visits = 0;
-            $prev_visits = 0;
+            // 2. Human Visitors & Page Visits (from site_visits — 100% bot-free)
+            $curr_unique_visitors = 0;
+            $prev_unique_visitors = 0;
+            $curr_total_visits = 0;
+            $prev_total_visits = 0;
+            $curr_article_visits = 0;
+            $prev_article_visits = 0;
+            $curr_short_post_visits = 0;
+            $prev_short_post_visits = 0;
+            $curr_home_visits = 0;
+            $curr_category_visits = 0;
+            $all_time_site_visits = 0;
+            $today_visitors = 0;
+            $today_visits = 0;
+
             try {
-                $total_visits_all_time = (int) $pdo->query("SELECT COUNT(*) FROM news_tracking")->fetchColumn();
+                $all_time_site_visits = (int) $pdo->query("SELECT COUNT(*) FROM site_visits")->fetchColumn();
+                $svStmt = $pdo->prepare("
+                    SELECT
+                        COUNT(DISTINCT CASE WHEN visit_date BETWEEN ? AND ? THEN visitor_hash END) AS curr_uv,
+                        COUNT(DISTINCT CASE WHEN visit_date BETWEEN ? AND ? THEN visitor_hash END) AS prev_uv,
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_tv,
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_tv,
+                        SUM(CASE WHEN page_type = 'article' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_art,
+                        SUM(CASE WHEN page_type = 'article' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_art,
+                        SUM(CASE WHEN page_type = 'short_post' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_sp,
+                        SUM(CASE WHEN page_type = 'short_post' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_sp,
+                        SUM(CASE WHEN page_type = 'home' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_home,
+                        SUM(CASE WHEN page_type = 'category' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_cat
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
+                ");
+                $svStmt->execute([
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d,
+                    $c_start_d, $c_end_d,
+                    min($c_start_d, $p_start_d), max($c_end_d, $p_end_d)
+                ]);
+                $svData = $svStmt->fetch() ?: [];
+                $curr_unique_visitors = (int) ($svData['curr_uv'] ?? 0);
+                $prev_unique_visitors = (int) ($svData['prev_uv'] ?? 0);
+                $curr_total_visits = (int) ($svData['curr_tv'] ?? 0);
+                $prev_total_visits = (int) ($svData['prev_tv'] ?? 0);
+                $curr_article_visits = (int) ($svData['curr_art'] ?? 0);
+                $prev_article_visits = (int) ($svData['prev_art'] ?? 0);
+                $curr_short_post_visits = (int) ($svData['curr_sp'] ?? 0);
+                $prev_short_post_visits = (int) ($svData['prev_sp'] ?? 0);
+                $curr_home_visits = (int) ($svData['curr_home'] ?? 0);
+                $curr_category_visits = (int) ($svData['curr_cat'] ?? 0);
+
+                $todayRow = $pdo->query("SELECT COUNT(DISTINCT visitor_hash) AS uv, COUNT(*) AS tv FROM site_visits WHERE visit_date = CURDATE()")->fetch() ?: [];
+                $today_visitors = (int) ($todayRow['uv'] ?? 0);
+                $today_visits = (int) ($todayRow['tv'] ?? 0);
+            } catch (Exception $e) {
+            }
+
+            // Legacy news_tracking (filtered from bots) for share/short-link clicks & historical fallback
+            $total_nt_visits = 0;
+            $curr_nt_visits = 0;
+            $prev_nt_visits = 0;
+            try {
+                $total_nt_visits = (int) $pdo->query("SELECT COUNT(*) FROM news_tracking t WHERE $ntBotFilter")->fetchColumn();
                 $vStmt = $pdo->prepare("
                     SELECT 
-                        SUM(CASE WHEN $trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_v,
-                        SUM(CASE WHEN $trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_v
-                    FROM news_tracking
-                    WHERE $trackCol BETWEEN ? AND ?
+                        SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_v,
+                        SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_v
+                    FROM news_tracking t
+                    WHERE t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
                 ");
                 $vStmt->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $vData = $vStmt->fetch() ?: [];
-                $curr_visits = (int) ($vData['curr_v'] ?? 0);
-                $prev_visits = (int) ($vData['prev_v'] ?? 0);
+                $curr_nt_visits = (int) ($vData['curr_v'] ?? 0);
+                $prev_nt_visits = (int) ($vData['prev_v'] ?? 0);
             } catch (Exception $e) {
             }
 
-            $has_tracking_visits = ($total_visits_all_time > 0);
-            $display_period_visits = $has_tracking_visits ? $curr_visits : $curr_new_posts;
-            $display_prev_visits = $has_tracking_visits ? $prev_visits : $prev_new_posts;
+            $display_period_visits = $curr_total_visits > 0 ? $curr_total_visits : $curr_nt_visits;
+            $display_prev_visits = $prev_total_visits > 0 ? $prev_total_visits : $prev_nt_visits;
             $visits_change = calc_percentage_change($display_period_visits, $display_prev_visits);
 
-            // 3. Ad & Banner Clicks (From ads_tracking / jb_promo_clicks)
+            // 3. Ad & Banner Clicks (From jb_promo_clicks — bot-filtered)
             $total_ad_clicks = 0;
             $curr_ad_clicks = 0;
             $prev_ad_clicks = 0;
             $top_ad_source = '—';
+            $top_banner_name = '—';
             try {
-                $botFilter = "(user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')";
-                $total_ad_clicks = (int) $pdo->query("SELECT COUNT(*) FROM `$adsTbl` WHERE $botFilter")->fetchColumn();
+                $total_ad_clicks = (int) $pdo->query("SELECT COUNT(*) FROM `$adsTbl` WHERE $jbBotFilter")->fetchColumn();
                 $aStmt = $pdo->prepare("
                     SELECT 
                         SUM(CASE WHEN clicked_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_a,
                         SUM(CASE WHEN clicked_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_a
                     FROM `$adsTbl`
-                    WHERE clicked_at BETWEEN ? AND ? AND $botFilter
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter
                 ");
                 $aStmt->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $aData = $aStmt->fetch() ?: [];
@@ -552,13 +710,17 @@ try {
                 $topStmt = $pdo->prepare("
                     SELECT COALESCE(NULLIF(`$adsCol`, ''), 'بدون مصدر') AS src, COUNT(*) AS c 
                     FROM `$adsTbl` 
-                    WHERE clicked_at BETWEEN ? AND ? AND $botFilter 
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter 
                     GROUP BY src 
                     ORDER BY c DESC 
                     LIMIT 1
                 ");
                 $topStmt->execute([$c_start, $c_end]);
-                $top_ad_source = $topStmt->fetchColumn() ?: '—';
+                $topPid = $topStmt->fetchColumn();
+                if ($topPid) {
+                    $top_ad_source = $topPid;
+                    $top_banner_name = $bannerMap[$topPid]['name'] ?? $topPid;
+                }
             } catch (Exception $e) {
             }
             $ad_clicks_change = calc_percentage_change($curr_ad_clicks, $prev_ad_clicks);
@@ -571,7 +733,7 @@ try {
             $curr_hidden_comments = 0;
             $curr_replies = 0;
             try {
-                $total_comments = (int) $pdo->query("SELECT COUNT(*) FROM news_comments")->fetchColumn();
+                $total_comments = (int) $pdo->query("SELECT COUNT(*) FROM news_comments WHERE deleted_at IS NULL")->fetchColumn();
                 $cStmt = $pdo->prepare("
                     SELECT 
                         SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_c,
@@ -580,7 +742,7 @@ try {
                         SUM(CASE WHEN status = 'hidden' AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_hid,
                         SUM(CASE WHEN parent_id IS NOT NULL AND parent_id > 0 AND created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_rep
                     FROM news_comments
-                    WHERE created_at BETWEEN ? AND ?
+                    WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ?
                 ");
                 $cStmt->execute([$c_start, $c_end, $p_start, $p_end, $c_start, $c_end, $c_start, $c_end, $c_start, $c_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $cData = $cStmt->fetch() ?: [];
@@ -590,52 +752,31 @@ try {
                 $curr_hidden_comments = (int) ($cData['curr_hid'] ?? 0);
                 $curr_replies = (int) ($cData['curr_rep'] ?? 0);
             } catch (Exception $e) {
-                try {
-                    $cStmt = $pdo->prepare("
-                        SELECT 
-                            SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_c,
-                            SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_c
-                        FROM news_comments
-                        WHERE created_at BETWEEN ? AND ?
-                    ");
-                    $cStmt->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
-                    $cData = $cStmt->fetch() ?: [];
-                    $curr_comments = (int) ($cData['curr_c'] ?? 0);
-                    $prev_comments = (int) ($cData['prev_c'] ?? 0);
-                    $curr_approved_comments = $curr_comments;
-                } catch (Exception $e2) {
-                }
             }
 
-            // 5. Short Links & Clicks (direct fast query on short_links)
-            // ✅ بعد — clicks derived from news_tracking via short_code match
+            // 5. Short Links & Clicks (bot-filtered from news_tracking)
             $total_short_links = 0;
             $total_link_clicks = 0;
             $curr_short_links = 0;
             $prev_short_links = 0;
             try {
-                // إجمالي الروابط (all-time) — من جدول short_links
-                $total_short_links = (int) $pdo->query("SELECT COUNT(*) FROM short_links")->fetchColumn();
-
-                // إجمالي النقرات — كل صفوف news_tracking اللي الـ short_code ديالها كاين فـ short_links
+                $total_short_links = (int) $pdo->query("SELECT COUNT(*) FROM short_links WHERE deleted_at IS NULL")->fetchColumn();
                 $total_link_clicks = (int) $pdo->query("
                     SELECT COUNT(*)
                     FROM news_tracking t
                     INNER JOIN short_links s
-                        ON s.short_code COLLATE utf8mb4_unicode_ci
-                        = t.short_code COLLATE utf8mb4_unicode_ci
+                        ON s.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    WHERE s.deleted_at IS NULL AND $ntBotFilter
                 ")->fetchColumn();
 
-                // نقرات الفترة (الحالية + السابقة) — نفس الـ JOIN مع فلترة التاريخ
                 $slStmt = $pdo->prepare("
                     SELECT
                         SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_sl,
                         SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_sl
                     FROM news_tracking t
                     INNER JOIN short_links s
-                        ON s.short_code COLLATE utf8mb4_unicode_ci
-                        = t.short_code COLLATE utf8mb4_unicode_ci
-                    WHERE t.$trackCol BETWEEN ? AND ?
+                        ON s.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    WHERE s.deleted_at IS NULL AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
                 ");
                 $slStmt->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $slPeriod = $slStmt->fetch() ?: [];
@@ -644,7 +785,47 @@ try {
             } catch (Exception $e) {
             }
 
-            // 6. Users
+            // Combined Shorts metrics (Short Posts + Short Links)
+            $curr_shorts_total_visits = $curr_short_post_visits + $curr_short_links;
+            $prev_shorts_total_visits = $prev_short_post_visits + $prev_short_links;
+
+            // 6. Bots & Firewall Summary (from bot_logs & bot_rules)
+            $bots_total = 0;
+            $bots_prev_total = 0;
+            $bots_good = 0;
+            $bots_blocked = 0;
+            $bots_suspicious = 0;
+            $bots_all_time_blocked = 0;
+            $bots_active_rules = 0;
+            try {
+                $bStmt = $pdo->prepare("
+                    SELECT
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_all,
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_all,
+                        SUM(CASE WHEN classification = 'good_bot' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_good,
+                        SUM(CASE WHEN action_taken = 'blocked' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_blocked,
+                        SUM(CASE WHEN classification = 'suspicious_bot' AND action_taken = 'allowed' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_susp
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                ");
+                $bStmt->execute([
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $c_start_d, $c_end_d, $c_start_d, $c_end_d,
+                    min($c_start_d, $p_start_d), max($c_end_d, $p_end_d)
+                ]);
+                $bData = $bStmt->fetch() ?: [];
+                $bots_total = (int) ($bData['curr_all'] ?? 0);
+                $bots_prev_total = (int) ($bData['prev_all'] ?? 0);
+                $bots_good = (int) ($bData['curr_good'] ?? 0);
+                $bots_blocked = (int) ($bData['curr_blocked'] ?? 0);
+                $bots_suspicious = (int) ($bData['curr_susp'] ?? 0);
+
+                $bots_all_time_blocked = (int) $pdo->query("SELECT COUNT(*) FROM bot_logs WHERE action_taken = 'blocked'")->fetchColumn();
+                $bots_active_rules = (int) $pdo->query("SELECT COUNT(*) FROM bot_rules WHERE is_active = 1")->fetchColumn();
+            } catch (Exception $e) {
+            }
+
+            // 7. Users
             $total_users = 0;
             $admin_users = 0;
             $editor_users = 0;
@@ -670,7 +851,7 @@ try {
             } catch (Exception $e) {
             }
 
-            // 7. Categories & Monetization
+            // 8. Categories & Monetization
             $total_categories = 0;
             $active_categories = 0;
             try {
@@ -683,7 +864,7 @@ try {
             $active_banners = 0;
             $total_banners = 0;
             try {
-                $bData = $pdo->query("SELECT COUNT(*) as total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active FROM 9s_custom_banners")->fetch();
+                $bData = $pdo->query("SELECT COUNT(*) as total, SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active FROM 9s_custom_banners WHERE deleted_at IS NULL")->fetch();
                 $total_banners = (int) ($bData['total'] ?? 0);
                 $active_banners = (int) ($bData['active'] ?? 0);
             } catch (Exception $e) {
@@ -695,51 +876,75 @@ try {
             } catch (Exception $e) {
             }
 
-            // Geo info from news_tracking
+            // 9. Geo & Top Traffic Source (combined site_visits + news_tracking, bot-filtered)
             $top_country = 'المغرب';
-            $unique_countries = 0;
-            try {
-                $gStmt = $pdo->prepare("SELECT country, COUNT(*) as c FROM news_tracking WHERE country IS NOT NULL AND country != '' AND $trackCol BETWEEN ? AND ? GROUP BY country ORDER BY c DESC LIMIT 1");
-                $gStmt->execute([$c_start, $c_end]);
-                $top_country = $gStmt->fetchColumn() ?: 'المغرب';
-
-                $gStmt2 = $pdo->prepare("SELECT COUNT(DISTINCT country) FROM news_tracking WHERE country IS NOT NULL AND country != '' AND $trackCol BETWEEN ? AND ?");
-                $gStmt2->execute([$c_start, $c_end]);
-                $unique_countries = (int) $gStmt2->fetchColumn();
-            } catch (Exception $e) {
-            }
             $top_country_visits = 0;
+            $unique_countries = 0;
+            $top_source = 'direct';
+            $top_source_visits = 0;
             try {
                 $gStmt = $pdo->prepare("
-                    SELECT country, COUNT(*) as c 
-                    FROM news_tracking 
-                    WHERE country IS NOT NULL AND country != '' 
-                    AND $trackCol BETWEEN ? AND ? 
-                    GROUP BY country 
-                    ORDER BY c DESC 
-                    LIMIT 1
+                    SELECT country, SUM(c) AS cnt FROM (
+                        SELECT country, COUNT(*) AS c FROM site_visits WHERE country IS NOT NULL AND country != '' AND visit_date BETWEEN ? AND ? GROUP BY country
+                        UNION ALL
+                        SELECT country, COUNT(*) AS c FROM news_tracking t WHERE country IS NOT NULL AND country != '' AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter GROUP BY country
+                    ) geo
+                    GROUP BY country ORDER BY cnt DESC LIMIT 1
                 ");
-                $gStmt->execute([$c_start, $c_end]);
-                $row = $gStmt->fetch();
-                if ($row) {
-                    $top_country = $row['country'];
-                    $top_country_visits = (int) $row['c'];
+                $gStmt->execute([$c_start_d, $c_end_d, $c_start, $c_end]);
+                $gRow = $gStmt->fetch();
+                if ($gRow) {
+                    $top_country = $gRow['country'];
+                    $top_country_visits = (int) $gRow['cnt'];
                 }
-                // ... (الكود القديم ديال gStmt2 كتبقى)
+
+                $gStmt2 = $pdo->prepare("
+                    SELECT COUNT(DISTINCT country) FROM (
+                        SELECT country FROM site_visits WHERE country IS NOT NULL AND country != '' AND visit_date BETWEEN ? AND ?
+                        UNION
+                        SELECT country FROM news_tracking t WHERE country IS NOT NULL AND country != '' AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
+                    ) gc
+                ");
+                $gStmt2->execute([$c_start_d, $c_end_d, $c_start, $c_end]);
+                $unique_countries = (int) $gStmt2->fetchColumn();
+
+                $srcStmt = $pdo->prepare("
+                    SELECT COALESCE(NULLIF(source_domain, ''), 'direct') AS src, COUNT(*) AS c
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ? AND source_domain != 'internal'
+                    GROUP BY src ORDER BY c DESC LIMIT 1
+                ");
+                $srcStmt->execute([$c_start_d, $c_end_d]);
+                $srcRow = $srcStmt->fetch();
+                if ($srcRow) {
+                    $top_source = $srcRow['src'];
+                    $top_source_visits = (int) $srcRow['c'];
+                }
             } catch (Exception $e) {
             }
-            // Sparklines: visits, posts, comments
+
+            // 10. Sparklines
             $visitSparkRaw = [];
+            $visitorSparkRaw = [];
+            $botsBlockedSparkRaw = [];
             try {
-                $s = $pdo->prepare("SELECT DATE($trackCol) as day, COUNT(*) as cnt FROM news_tracking WHERE $trackCol BETWEEN ? AND ? GROUP BY DATE($trackCol) ORDER BY day ASC");
-                $s->execute([$c_start, $c_end]);
+                $s = $pdo->prepare("SELECT visit_date, COUNT(*) as cnt FROM site_visits WHERE visit_date BETWEEN ? AND ? GROUP BY visit_date ORDER BY visit_date ASC");
+                $s->execute([$c_start_d, $c_end_d]);
                 $visitSparkRaw = $s->fetchAll(PDO::FETCH_KEY_PAIR);
+
+                $s2 = $pdo->prepare("SELECT visit_date, COUNT(DISTINCT visitor_hash) as cnt FROM site_visits WHERE visit_date BETWEEN ? AND ? GROUP BY visit_date ORDER BY visit_date ASC");
+                $s2->execute([$c_start_d, $c_end_d]);
+                $visitorSparkRaw = $s2->fetchAll(PDO::FETCH_KEY_PAIR);
+
+                $s3 = $pdo->prepare("SELECT visit_date, SUM(CASE WHEN action_taken = 'blocked' THEN 1 ELSE 0 END) as cnt FROM bot_logs WHERE visit_date BETWEEN ? AND ? GROUP BY visit_date ORDER BY visit_date ASC");
+                $s3->execute([$c_start_d, $c_end_d]);
+                $botsBlockedSparkRaw = $s3->fetchAll(PDO::FETCH_KEY_PAIR);
             } catch (Exception $e) {
             }
 
             $postSparkRaw = [];
             try {
-                $s = $pdo->prepare("SELECT DATE(created_at) as day, COUNT(*) as cnt FROM news_posts WHERE created_at BETWEEN ? AND ? GROUP BY DATE(created_at) ORDER BY day ASC");
+                $s = $pdo->prepare("SELECT DATE(created_at) as day, COUNT(*) as cnt FROM news_posts WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ? GROUP BY DATE(created_at) ORDER BY day ASC");
                 $s->execute([$c_start, $c_end]);
                 $postSparkRaw = $s->fetchAll(PDO::FETCH_KEY_PAIR);
             } catch (Exception $e) {
@@ -747,7 +952,7 @@ try {
 
             $cmtSparkRaw = [];
             try {
-                $s = $pdo->prepare("SELECT DATE(created_at) as day, COUNT(*) as cnt FROM news_comments WHERE created_at BETWEEN ? AND ? GROUP BY DATE(created_at) ORDER BY day ASC");
+                $s = $pdo->prepare("SELECT DATE(created_at) as day, COUNT(*) as cnt FROM news_comments WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ? GROUP BY DATE(created_at) ORDER BY day ASC");
                 $s->execute([$c_start, $c_end]);
                 $cmtSparkRaw = $s->fetchAll(PDO::FETCH_KEY_PAIR);
             } catch (Exception $e) {
@@ -766,6 +971,19 @@ try {
                     'prev_end' => $dateInfo['prev_end_d'],
                 ],
                 'kpis' => [
+                    'visitors' => [
+                        'unique_visitors' => $curr_unique_visitors,
+                        'prev_unique_visitors' => $prev_unique_visitors,
+                        'change' => calc_percentage_change($curr_unique_visitors, $prev_unique_visitors),
+                        'total_visits' => $curr_total_visits,
+                        'prev_total_visits' => $prev_total_visits,
+                        'visits_change' => calc_percentage_change($curr_total_visits, $prev_total_visits),
+                        'today_visitors' => $today_visitors,
+                        'today_visits' => $today_visits,
+                        'home_visits' => $curr_home_visits,
+                        'category_visits' => $curr_category_visits,
+                        'all_time_visits' => $all_time_site_visits,
+                    ],
                     'posts' => [
                         'all_time' => $total_posts,
                         'published' => $total_published,
@@ -773,24 +991,42 @@ try {
                         'archived' => $total_archived,
                         'current' => $curr_new_posts,
                         'previous' => $prev_new_posts,
+                        'period_visits' => $curr_article_visits,
+                        'prev_period_visits' => $prev_article_visits,
+                        'visits_change' => calc_percentage_change($curr_article_visits, $prev_article_visits),
+                        'all_time_views' => $total_views,
                         'change' => calc_percentage_change($curr_new_posts, $prev_new_posts),
                     ],
+                    'shorts' => [
+                        'short_posts_total' => $short_posts_total,
+                        'short_posts_published' => $short_posts_published,
+                        'short_posts_views' => $short_posts_views,
+                        'short_posts_period_visits' => $curr_short_post_visits,
+                        'short_posts_new' => $curr_new_short_posts,
+                        'short_links_total' => $total_short_links,
+                        'short_links_period_clicks' => $curr_short_links,
+                        'short_links_total_clicks' => $total_link_clicks,
+                        'total_period_visits' => $curr_shorts_total_visits,
+                        'prev_period_visits' => $prev_shorts_total_visits,
+                        'change' => calc_percentage_change($curr_shorts_total_visits, $prev_shorts_total_visits),
+                    ],
                     'views' => [
-                        'all_time' => $total_views,
+                        'all_time' => $total_views + $short_posts_views,
                         'avg' => round($avg_views, 1),
                         'max' => $max_views,
                         'period_visits' => $display_period_visits,
                         'prev_visits' => $display_prev_visits,
                         'change' => $visits_change,
-                        'has_tracking' => $has_tracking_visits,
-                        'total_visits' => $total_visits_all_time,
+                        'has_tracking' => ($all_time_site_visits > 0 || $total_nt_visits > 0),
+                        'total_visits' => $all_time_site_visits + $total_nt_visits,
                     ],
                     'ads_clicks' => [
                         'all_time' => $total_ad_clicks,
                         'current' => $curr_ad_clicks,
                         'previous' => $prev_ad_clicks,
                         'change' => $ad_clicks_change,
-                        'top_source' => $top_ad_source,
+                        'top_source' => $top_banner_name,
+                        'top_source_id' => $top_ad_source,
                     ],
                     'comments' => [
                         'all_time' => $total_comments,
@@ -808,10 +1044,22 @@ try {
                         'change' => calc_percentage_change($curr_short_links, $prev_short_links),
                         'total_clicks' => $total_link_clicks,
                     ],
+                    'bots' => [
+                        'total' => $bots_total,
+                        'previous' => $bots_prev_total,
+                        'change' => calc_percentage_change($bots_total, $bots_prev_total),
+                        'good' => $bots_good,
+                        'blocked' => $bots_blocked,
+                        'suspicious' => $bots_suspicious,
+                        'all_time_blocked' => $bots_all_time_blocked,
+                        'active_rules' => $bots_active_rules,
+                    ],
                     'geo' => [
                         'top_country' => $top_country,
                         'top_country_visits' => $top_country_visits,
                         'countries_cnt' => $unique_countries,
+                        'top_source' => $top_source,
+                        'top_source_visits' => $top_source_visits,
                     ],
                     'users' => [
                         'all_time' => $total_users,
@@ -832,10 +1080,170 @@ try {
                     ]
                 ],
                 'sparklines' => [
+                    'visitors' => array_values($visitorSparkRaw),
                     'visits' => array_values($visitSparkRaw),
                     'posts' => array_values($postSparkRaw),
                     'comments' => array_values($cmtSparkRaw),
+                    'bots_blocked' => array_values($botsBlockedSparkRaw),
                 ]
+            ]);
+            break;
+
+        // ================= ANALYTICS: DAILY BREAKDOWN (DAY BY DAY) =================
+        case 'analytics_daily_breakdown':
+            $range = $_GET['range'] ?? 'last_7_days';
+            $cStart = $_GET['start_date'] ?? null;
+            $cEnd = $_GET['end_date'] ?? null;
+            $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+
+            $c_start = $dateInfo['curr_start'];
+            $c_end = $dateInfo['curr_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
+            $trackCol = get_news_tracking_date_col($pdo);
+            $ntBotFilter = bot_sql_exclude_condition('t');
+            $jbBotFilter = bot_sql_exclude_condition();
+
+            $startDate = new DateTime($c_start_d);
+            $endDate = new DateTime($c_end_d);
+            $endDate->modify('+1 day');
+            $period = new DatePeriod($startDate, new DateInterval('P1D'), $endDate);
+
+            $days = [];
+            foreach ($period as $dt) {
+                $d = $dt->format('Y-m-d');
+                $days[$d] = [
+                    'date'              => $d,
+                    'unique_visitors'   => 0,
+                    'total_visits'      => 0,
+                    'home_visits'       => 0,
+                    'article_visits'    => 0,
+                    'short_post_visits' => 0,
+                    'category_visits'   => 0,
+                    'short_link_clicks' => 0,
+                    'banner_clicks'     => 0,
+                    'good_bots'         => 0,
+                    'blocked_bots'      => 0,
+                    'new_posts'         => 0,
+                    'new_comments'      => 0,
+                ];
+            }
+
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT visit_date,
+                           COUNT(DISTINCT visitor_hash) AS uv,
+                           COUNT(*) AS tv,
+                           SUM(CASE WHEN page_type = 'home' THEN 1 ELSE 0 END) AS home_v,
+                           SUM(CASE WHEN page_type = 'article' THEN 1 ELSE 0 END) AS art_v,
+                           SUM(CASE WHEN page_type = 'short_post' THEN 1 ELSE 0 END) AS sp_v,
+                           SUM(CASE WHEN page_type = 'category' THEN 1 ELSE 0 END) AS cat_v
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY visit_date
+                ");
+                $stmt->execute([$c_start_d, $c_end_d]);
+                while ($r = $stmt->fetch()) {
+                    $d = $r['visit_date'];
+                    if (isset($days[$d])) {
+                        $days[$d]['unique_visitors']   = (int) $r['uv'];
+                        $days[$d]['total_visits']      = (int) $r['tv'];
+                        $days[$d]['home_visits']       = (int) $r['home_v'];
+                        $days[$d]['article_visits']    = (int) $r['art_v'];
+                        $days[$d]['short_post_visits'] = (int) $r['sp_v'];
+                        $days[$d]['category_visits']   = (int) $r['cat_v'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
+
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT DATE(t.$trackCol) AS day, COUNT(*) AS cnt
+                    FROM news_tracking t
+                    INNER JOIN short_links s ON s.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    WHERE s.deleted_at IS NULL AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
+                    GROUP BY DATE(t.$trackCol)
+                ");
+                $stmt->execute([$c_start, $c_end]);
+                while ($r = $stmt->fetch()) {
+                    if (isset($days[$r['day']])) {
+                        $days[$r['day']]['short_link_clicks'] = (int) $r['cnt'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
+
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT DATE(clicked_at) AS day, COUNT(*) AS cnt
+                    FROM jb_promo_clicks
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter
+                    GROUP BY DATE(clicked_at)
+                ");
+                $stmt->execute([$c_start, $c_end]);
+                while ($r = $stmt->fetch()) {
+                    if (isset($days[$r['day']])) {
+                        $days[$r['day']]['banner_clicks'] = (int) $r['cnt'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
+
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT visit_date,
+                           SUM(CASE WHEN action_taken = 'allowed' THEN 1 ELSE 0 END) AS good_b,
+                           SUM(CASE WHEN action_taken = 'blocked' THEN 1 ELSE 0 END) AS blocked_b
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY visit_date
+                ");
+                $stmt->execute([$c_start_d, $c_end_d]);
+                while ($r = $stmt->fetch()) {
+                    if (isset($days[$r['visit_date']])) {
+                        $days[$r['visit_date']]['good_bots'] = (int) $r['good_b'];
+                        $days[$r['visit_date']]['blocked_bots'] = (int) $r['blocked_b'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
+
+            try {
+                $stmt = $pdo->prepare("SELECT DATE(created_at) AS day, COUNT(*) AS cnt FROM news_posts WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ? GROUP BY DATE(created_at)");
+                $stmt->execute([$c_start, $c_end]);
+                while ($r = $stmt->fetch()) {
+                    if (isset($days[$r['day']])) {
+                        $days[$r['day']]['new_posts'] = (int) $r['cnt'];
+                    }
+                }
+                $stmt2 = $pdo->prepare("SELECT DATE(created_at) AS day, COUNT(*) AS cnt FROM news_comments WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ? GROUP BY DATE(created_at)");
+                $stmt2->execute([$c_start, $c_end]);
+                while ($r = $stmt2->fetch()) {
+                    if (isset($days[$r['day']])) {
+                        $days[$r['day']]['new_comments'] = (int) $r['cnt'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
+
+            $rowsDesc = array_reverse(array_values($days));
+            $totals = [
+                'unique_visitors'   => array_sum(array_column($rowsDesc, 'unique_visitors')),
+                'total_visits'      => array_sum(array_column($rowsDesc, 'total_visits')),
+                'article_visits'    => array_sum(array_column($rowsDesc, 'article_visits')),
+                'short_post_visits' => array_sum(array_column($rowsDesc, 'short_post_visits')),
+                'short_link_clicks' => array_sum(array_column($rowsDesc, 'short_link_clicks')),
+                'banner_clicks'     => array_sum(array_column($rowsDesc, 'banner_clicks')),
+                'good_bots'         => array_sum(array_column($rowsDesc, 'good_bots')),
+                'blocked_bots'      => array_sum(array_column($rowsDesc, 'blocked_bots')),
+            ];
+
+            echo json_encode([
+                'success' => true,
+                'period'  => $dateInfo['label'],
+                'days'    => $rowsDesc,
+                'totals'  => $totals,
             ]);
             break;
 
@@ -848,11 +1256,15 @@ try {
 
             $c_start = $dateInfo['curr_start'];
             $c_end = $dateInfo['curr_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
             $trackCol = get_news_tracking_date_col($pdo);
             $adsTbl = get_ads_table($pdo);
+            $jbBotFilter = bot_sql_exclude_condition();
+            $ntBotFilter = bot_sql_exclude_condition('t');
 
-            $startDate = new DateTime($dateInfo['curr_start_d']);
-            $endDate = new DateTime($dateInfo['curr_end_d']);
+            $startDate = new DateTime($c_start_d);
+            $endDate = new DateTime($c_end_d);
             $endDate->modify('+1 day');
             $interval = new DateInterval('P1D');
             $period = new DatePeriod($startDate, $interval, $endDate);
@@ -860,37 +1272,49 @@ try {
             $daysMap = [];
             foreach ($period as $dt) {
                 $daysMap[$dt->format('Y-m-d')] = [
+                    'unique_visitors' => 0,
                     'visits' => 0,
+                    'article_visits' => 0,
+                    'short_visits' => 0,
                     'ad_clicks' => 0,
                     'posts' => 0,
                     'comments' => 0,
                     'links' => 0,
+                    'good_bots' => 0,
+                    'blocked_bots' => 0,
                 ];
             }
 
-            // Real visits from news_tracking
+            // Human visits & unique visitors from site_visits
             try {
                 $stmt = $pdo->prepare("
-                    SELECT DATE($trackCol) AS day, COUNT(*) AS cnt
-                    FROM news_tracking
-                    WHERE $trackCol BETWEEN ? AND ?
-                    GROUP BY DATE($trackCol)
+                    SELECT visit_date AS day,
+                           COUNT(DISTINCT visitor_hash) AS uv,
+                           COUNT(*) AS cnt,
+                           SUM(CASE WHEN page_type = 'article' THEN 1 ELSE 0 END) AS art_cnt,
+                           SUM(CASE WHEN page_type IN ('short_post','short_link') THEN 1 ELSE 0 END) AS short_cnt
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY visit_date
                 ");
-                $stmt->execute([$c_start, $c_end]);
+                $stmt->execute([$c_start_d, $c_end_d]);
                 while ($row = $stmt->fetch()) {
                     if (isset($daysMap[$row['day']])) {
+                        $daysMap[$row['day']]['unique_visitors'] = (int) $row['uv'];
                         $daysMap[$row['day']]['visits'] = (int) $row['cnt'];
+                        $daysMap[$row['day']]['article_visits'] = (int) $row['art_cnt'];
+                        $daysMap[$row['day']]['short_visits'] = (int) $row['short_cnt'];
                     }
                 }
             } catch (Exception $e) {
             }
 
-            // Promotional clicks from ads_tracking / jb_promo_clicks
+            // Promotional clicks from jb_promo_clicks (bot-filtered)
             try {
                 $stmt = $pdo->prepare("
                     SELECT DATE(clicked_at) AS day, COUNT(*) AS cnt
                     FROM `$adsTbl`
-                    WHERE clicked_at BETWEEN ? AND ? AND (user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter
                     GROUP BY DATE(clicked_at)
                 ");
                 $stmt->execute([$c_start, $c_end]);
@@ -907,7 +1331,7 @@ try {
                 $stmt = $pdo->prepare("
                     SELECT DATE(created_at) AS day, COUNT(*) AS cnt
                     FROM news_posts
-                    WHERE created_at BETWEEN ? AND ?
+                    WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ?
                     GROUP BY DATE(created_at)
                 ");
                 $stmt->execute([$c_start, $c_end]);
@@ -924,7 +1348,7 @@ try {
                 $stmt = $pdo->prepare("
                     SELECT DATE(created_at) AS day, COUNT(*) AS cnt
                     FROM news_comments
-                    WHERE created_at BETWEEN ? AND ?
+                    WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ?
                     GROUP BY DATE(created_at)
                 ");
                 $stmt->execute([$c_start, $c_end]);
@@ -936,13 +1360,14 @@ try {
             } catch (Exception $e) {
             }
 
-            // Short links per day (fast indexed query on short_links)
+            // Short links clicks per day (bot-filtered)
             try {
                 $stmt = $pdo->prepare("
-                    SELECT DATE(created_at) AS day, COUNT(*) AS cnt
-                    FROM short_links
-                    WHERE created_at BETWEEN ? AND ?
-                    GROUP BY DATE(created_at)
+                    SELECT DATE(t.$trackCol) AS day, COUNT(*) AS cnt
+                    FROM news_tracking t
+                    INNER JOIN short_links s ON s.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    WHERE s.deleted_at IS NULL AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
+                    GROUP BY DATE(t.$trackCol)
                 ");
                 $stmt->execute([$c_start, $c_end]);
                 while ($row = $stmt->fetch()) {
@@ -953,22 +1378,40 @@ try {
             } catch (Exception $e) {
             }
 
-            $labels = array_keys($daysMap);
-            $visits = array_column($daysMap, 'visits');
-            $ad_clicks = array_column($daysMap, 'ad_clicks');
-            $posts = array_column($daysMap, 'posts');
-            $comments = array_column($daysMap, 'comments');
-            $links = array_column($daysMap, 'links');
+            // Bots per day (allowed vs blocked)
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT visit_date AS day,
+                           SUM(CASE WHEN action_taken = 'allowed' THEN 1 ELSE 0 END) AS good_b,
+                           SUM(CASE WHEN action_taken = 'blocked' THEN 1 ELSE 0 END) AS blocked_b
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY visit_date
+                ");
+                $stmt->execute([$c_start_d, $c_end_d]);
+                while ($row = $stmt->fetch()) {
+                    if (isset($daysMap[$row['day']])) {
+                        $daysMap[$row['day']]['good_bots'] = (int) $row['good_b'];
+                        $daysMap[$row['day']]['blocked_bots'] = (int) $row['blocked_b'];
+                    }
+                }
+            } catch (Exception $e) {
+            }
 
             echo json_encode([
-                'success' => true,
-                'period' => $dateInfo['label'],
-                'labels' => $labels,
-                'visits' => $visits,
-                'ad_clicks' => $ad_clicks,
-                'posts' => $posts,
-                'comments' => $comments,
-                'links' => $links,
+                'success'         => true,
+                'period'          => $dateInfo['label'],
+                'labels'          => array_keys($daysMap),
+                'unique_visitors' => array_column($daysMap, 'unique_visitors'),
+                'visits'          => array_column($daysMap, 'visits'),
+                'article_visits'  => array_column($daysMap, 'article_visits'),
+                'short_visits'    => array_column($daysMap, 'short_visits'),
+                'ad_clicks'       => array_column($daysMap, 'ad_clicks'),
+                'posts'           => array_column($daysMap, 'posts'),
+                'comments'        => array_column($daysMap, 'comments'),
+                'links'           => array_column($daysMap, 'links'),
+                'good_bots'       => array_column($daysMap, 'good_bots'),
+                'blocked_bots'    => array_column($daysMap, 'blocked_bots'),
             ]);
             break;
 
@@ -978,9 +1421,16 @@ try {
             $cStart = $_GET['start_date'] ?? null;
             $cEnd = $_GET['end_date'] ?? null;
             $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $c_start = $dateInfo['curr_start'];
+            $c_end = $dateInfo['curr_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
             $trackCol = get_news_tracking_date_col($pdo);
             $adsTbl = get_ads_table($pdo);
             $adsCol = get_ads_source_col($pdo, $adsTbl);
+            $jbBotFilter = bot_sql_exclude_condition();
+            $ntBotFilter = bot_sql_exclude_condition('t');
+            $bannerMap = get_banner_catalog_map($pdo);
 
             // 1. Categories
             $cats = [];
@@ -990,101 +1440,148 @@ try {
                            COUNT(p.id) AS post_count,
                            COALESCE(SUM(p.views), 0) AS total_views
                     FROM news_categories c
-                    LEFT JOIN news_posts p ON p.category_id = c.id
+                    LEFT JOIN news_posts p ON p.category_id = c.id AND p.deleted_at IS NULL
                     GROUP BY c.id, c.name
-                    ORDER BY post_count DESC
+                    ORDER BY total_views DESC, post_count DESC
                     LIMIT 8
                 ");
                 $cats = $stmt->fetchAll();
             } catch (Exception $e) {
             }
 
-            // 2. Promotional clicks by source/product
+            // 2. Promotional clicks by banner (period-scoped & name-resolved)
             $adSources = [];
             try {
-                $stmt = $pdo->query("
-                    SELECT COALESCE(NULLIF(`$adsCol`, ''), 'بدون مصدر') AS source, COUNT(*) AS clicks
+                $stmt = $pdo->prepare("
+                    SELECT COALESCE(NULLIF(`$adsCol`, ''), 'بدون مصدر') AS source_id, COUNT(*) AS clicks
                     FROM `$adsTbl`
-                    WHERE user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%'
-                    GROUP BY source
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter
+                    GROUP BY source_id
                     ORDER BY clicks DESC
                     LIMIT 8
                 ");
-                $adSources = $stmt->fetchAll();
+                $stmt->execute([$c_start, $c_end]);
+                foreach ($stmt->fetchAll() as $row) {
+                    $sid = (string) $row['source_id'];
+                    $adSources[] = [
+                        'source_id' => $sid,
+                        'source'    => $bannerMap[$sid]['name'] ?? $sid,
+                        'clicks'    => (int) $row['clicks'],
+                    ];
+                }
             } catch (Exception $e) {
             }
 
-            // 3. Top Countries (from news_tracking)
+            // 3. Top Countries (period-scoped, bot-filtered)
             $countries = [];
             try {
-                $stmt = $pdo->query("
-                    SELECT COALESCE(NULLIF(country, ''), 'المغرب') AS country, COUNT(*) AS visits
-                    FROM news_tracking
-                    WHERE country IS NOT NULL AND country != ''
+                $stmt = $pdo->prepare("
+                    SELECT country, SUM(cnt) AS visits FROM (
+                        SELECT COALESCE(NULLIF(country, ''), 'غير محدد') AS country, COUNT(*) AS cnt
+                        FROM site_visits
+                        WHERE country IS NOT NULL AND country != '' AND visit_date BETWEEN ? AND ?
+                        GROUP BY country
+                        UNION ALL
+                        SELECT COALESCE(NULLIF(country, ''), 'غير محدد') AS country, COUNT(*) AS cnt
+                        FROM news_tracking t
+                        WHERE country IS NOT NULL AND country != '' AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
+                        GROUP BY country
+                    ) g
                     GROUP BY country
                     ORDER BY visits DESC
-                    LIMIT 6
+                    LIMIT 8
                 ");
+                $stmt->execute([$c_start_d, $c_end_d, $c_start, $c_end]);
                 $countries = $stmt->fetchAll();
             } catch (Exception $e) {
             }
 
-            // 4. Top Referrers
+            // 4. Top Traffic Sources (period-scoped)
             $referrers = [];
             try {
-                $stmt = $pdo->query("
-                    SELECT COALESCE(NULLIF(referer, ''), 'Direct / مباشر') AS referer, COUNT(*) AS visits
-                    FROM news_tracking
+                $stmt = $pdo->prepare("
+                    SELECT COALESCE(NULLIF(source_domain, ''), 'direct') AS referer, COUNT(*) AS visits
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ? AND source_domain != 'internal'
                     GROUP BY referer
                     ORDER BY visits DESC
-                    LIMIT 6
+                    LIMIT 8
                 ");
+                $stmt->execute([$c_start_d, $c_end_d]);
                 $referrers = $stmt->fetchAll();
             } catch (Exception $e) {
             }
 
-            // 5. Post Status
-            $postStatuses = [];
+            // 5. Devices breakdown (period-scoped)
+            $devices = [];
             try {
-                $stmt = $pdo->query("SELECT status, COUNT(*) AS count FROM news_posts GROUP BY status");
-                $postStatuses = $stmt->fetchAll();
+                $stmt = $pdo->prepare("
+                    SELECT device_type, COUNT(*) AS visits
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY device_type
+                    ORDER BY visits DESC
+                ");
+                $stmt->execute([$c_start_d, $c_end_d]);
+                $devices = $stmt->fetchAll();
             } catch (Exception $e) {
             }
 
-            // 6. Comments Status
-            $cmtStatuses = [];
+            // 6. Content / Page Types breakdown (period-scoped)
+            $pageTypes = [];
             try {
-                $stmt = $pdo->query("SELECT COALESCE(status, 'approved') AS status, COUNT(*) AS count FROM news_comments GROUP BY COALESCE(status, 'approved')");
-                $cmtStatuses = $stmt->fetchAll();
+                $stmt = $pdo->prepare("
+                    SELECT page_type, COUNT(*) AS visits
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY page_type
+                    ORDER BY visits DESC
+                ");
+                $stmt->execute([$c_start_d, $c_end_d]);
+                $pageTypes = $stmt->fetchAll();
             } catch (Exception $e) {
             }
 
-            // 7. Authors Activity
-            $authors = [];
+            // 7. Bots Breakdown (good vs blocked vs suspicious in period)
+            $botsBreakdown = [];
             try {
-                $stmt = $pdo->query("
-                    SELECT u.id, u.username, u.role,
-                           COUNT(p.id) AS post_count,
-                           COALESCE(SUM(p.views), 0) AS total_views
-                    FROM 9s_users u
-                    LEFT JOIN news_posts p ON p.auther_id = u.id
-                    GROUP BY u.id, u.username, u.role
-                    ORDER BY post_count DESC
+                $stmt = $pdo->prepare("
+                    SELECT bot_name, classification, action_taken, COUNT(*) AS hits
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY bot_name, classification, action_taken
+                    ORDER BY hits DESC
                     LIMIT 8
                 ");
-                $authors = $stmt->fetchAll();
+                $stmt->execute([$c_start_d, $c_end_d]);
+                $botsBreakdown = $stmt->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            // 8. Post Status & Comments Status
+            $postStatuses = [];
+            try {
+                $postStatuses = $pdo->query("SELECT status, COUNT(*) AS count FROM news_posts WHERE deleted_at IS NULL GROUP BY status")->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            $cmtStatuses = [];
+            try {
+                $cmtStatuses = $pdo->query("SELECT COALESCE(status, 'approved') AS status, COUNT(*) AS count FROM news_comments WHERE deleted_at IS NULL GROUP BY COALESCE(status, 'approved')")->fetchAll();
             } catch (Exception $e) {
             }
 
             echo json_encode([
-                'success' => true,
-                'categories' => $cats,
-                'ad_sources' => $adSources,
-                'countries' => $countries,
-                'referrers' => $referrers,
-                'post_statuses' => $postStatuses,
-                'cmt_statuses' => $cmtStatuses,
-                'authors' => $authors,
+                'success'        => true,
+                'categories'     => $cats,
+                'ad_sources'     => $adSources,
+                'countries'      => $countries,
+                'referrers'      => $referrers,
+                'devices'        => $devices,
+                'page_types'     => $pageTypes,
+                'bots_breakdown' => $botsBreakdown,
+                'post_statuses'  => $postStatuses,
+                'cmt_statuses'   => $cmtStatuses,
             ]);
             break;
 
@@ -1099,37 +1596,54 @@ try {
             $c_end = $dateInfo['curr_end'];
             $p_start = $dateInfo['prev_start'];
             $p_end = $dateInfo['prev_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
+            $p_start_d = $dateInfo['prev_start_d'];
+            $p_end_d = $dateInfo['prev_end_d'];
             $trackCol = get_news_tracking_date_col($pdo);
             $adsTbl = get_ads_table($pdo);
+            $jbBotFilter = bot_sql_exclude_condition();
+            $ntBotFilter = bot_sql_exclude_condition('t');
 
-            // Article visits comparison from news_tracking in 1 indexed query
-            $c_visits = 0;
-            $p_visits = 0;
+            $c_visitors = 0; $p_visitors = 0;
+            $c_visits = 0; $p_visits = 0;
+            $c_shorts = 0; $p_shorts = 0;
             try {
                 $s = $pdo->prepare("
                     SELECT 
-                        SUM(CASE WHEN $trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_v,
-                        SUM(CASE WHEN $trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_v
-                    FROM news_tracking
-                    WHERE $trackCol BETWEEN ? AND ?
+                        COUNT(DISTINCT CASE WHEN visit_date BETWEEN ? AND ? THEN visitor_hash END) AS curr_uv,
+                        COUNT(DISTINCT CASE WHEN visit_date BETWEEN ? AND ? THEN visitor_hash END) AS prev_uv,
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_v,
+                        SUM(CASE WHEN visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_v,
+                        SUM(CASE WHEN page_type IN ('short_post','short_link') AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_sh,
+                        SUM(CASE WHEN page_type IN ('short_post','short_link') AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_sh
+                    FROM site_visits
+                    WHERE visit_date BETWEEN ? AND ?
                 ");
-                $s->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
+                $s->execute([
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    $c_start_d, $c_end_d, $p_start_d, $p_end_d,
+                    min($c_start_d, $p_start_d), max($c_end_d, $p_end_d)
+                ]);
                 $row = $s->fetch() ?: [];
+                $c_visitors = (int) ($row['curr_uv'] ?? 0);
+                $p_visitors = (int) ($row['prev_uv'] ?? 0);
                 $c_visits = (int) ($row['curr_v'] ?? 0);
                 $p_visits = (int) ($row['prev_v'] ?? 0);
+                $c_shorts = (int) ($row['curr_sh'] ?? 0);
+                $p_shorts = (int) ($row['prev_sh'] ?? 0);
             } catch (Exception $e) {
             }
 
-            // Ad clicks comparison from ads_tracking / jb_promo_clicks in 1 indexed query
-            $c_ads = 0;
-            $p_ads = 0;
+            $c_ads = 0; $p_ads = 0;
             try {
                 $s = $pdo->prepare("
                     SELECT 
                         SUM(CASE WHEN clicked_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_a,
                         SUM(CASE WHEN clicked_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_a
                     FROM `$adsTbl`
-                    WHERE clicked_at BETWEEN ? AND ? AND (user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')
+                    WHERE clicked_at BETWEEN ? AND ? AND $jbBotFilter
                 ");
                 $s->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $row = $s->fetch() ?: [];
@@ -1138,16 +1652,14 @@ try {
             } catch (Exception $e) {
             }
 
-            // Posts comparison in 1 indexed query
-            $c_posts = 0;
-            $p_posts = 0;
+            $c_posts = 0; $p_posts = 0;
             try {
                 $s = $pdo->prepare("
                     SELECT 
                         SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_p,
                         SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_p
                     FROM news_posts
-                    WHERE created_at BETWEEN ? AND ?
+                    WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ?
                 ");
                 $s->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $row = $s->fetch() ?: [];
@@ -1156,16 +1668,14 @@ try {
             } catch (Exception $e) {
             }
 
-            // Comments comparison in 1 indexed query
-            $c_cmts = 0;
-            $p_cmts = 0;
+            $c_cmts = 0; $p_cmts = 0;
             try {
                 $s = $pdo->prepare("
                     SELECT 
                         SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_c,
                         SUM(CASE WHEN created_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_c
                     FROM news_comments
-                    WHERE created_at BETWEEN ? AND ?
+                    WHERE deleted_at IS NULL AND created_at BETWEEN ? AND ?
                 ");
                 $s->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $row = $s->fetch() ?: [];
@@ -1174,26 +1684,36 @@ try {
             } catch (Exception $e) {
             }
 
-            // Short links comparison (fast indexed query on short_links)
-            // ✅ بعد — نقرات الروابط المختصرة من news_tracking
-            $c_links = 0;
-            $p_links = 0;
-
+            $c_links = 0; $p_links = 0;
             try {
                 $s = $pdo->prepare("
                     SELECT
                         SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_l,
                         SUM(CASE WHEN t.$trackCol BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_l
                     FROM news_tracking t
-                    INNER JOIN short_links s
-                        ON s.short_code COLLATE utf8mb4_unicode_ci
-                        = t.short_code COLLATE utf8mb4_unicode_ci
-                    WHERE t.$trackCol BETWEEN ? AND ?
+                    INNER JOIN short_links s ON s.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    WHERE s.deleted_at IS NULL AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
                 ");
                 $s->execute([$c_start, $c_end, $p_start, $p_end, min($c_start, $p_start), max($c_end, $p_end)]);
                 $row = $s->fetch() ?: [];
                 $c_links = (int) ($row['curr_l'] ?? 0);
                 $p_links = (int) ($row['prev_l'] ?? 0);
+            } catch (Exception $e) {
+            }
+
+            $c_blocked = 0; $p_blocked = 0;
+            try {
+                $s = $pdo->prepare("
+                    SELECT
+                        SUM(CASE WHEN action_taken = 'blocked' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS curr_b,
+                        SUM(CASE WHEN action_taken = 'blocked' AND visit_date BETWEEN ? AND ? THEN 1 ELSE 0 END) AS prev_b
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                ");
+                $s->execute([$c_start_d, $c_end_d, $p_start_d, $p_end_d, min($c_start_d, $p_start_d), max($c_end_d, $p_end_d)]);
+                $row = $s->fetch() ?: [];
+                $c_blocked = (int) ($row['curr_b'] ?? 0);
+                $p_blocked = (int) ($row['prev_b'] ?? 0);
             } catch (Exception $e) {
             }
 
@@ -1204,22 +1724,36 @@ try {
                     'previous' => $dateInfo['prev_label'],
                 ],
                 'comparison' => [
+                    'visitors' => [
+                        'title' => 'الزوار الفريدون (حقيقيون)',
+                        'current' => $c_visitors,
+                        'previous' => $p_visitors,
+                        'diff' => $c_visitors - $p_visitors,
+                        'change' => calc_percentage_change($c_visitors, $p_visitors),
+                    ],
                     'visits' => [
-                        'title' => 'زيارات ومطالعات المقالات',
+                        'title' => 'إجمالي الزيارات البشرية',
                         'current' => $c_visits,
                         'previous' => $p_visits,
                         'diff' => $c_visits - $p_visits,
                         'change' => calc_percentage_change($c_visits, $p_visits),
                     ],
+                    'shorts' => [
+                        'title' => 'زيارات الشورتس والروابط',
+                        'current' => $c_shorts + $c_links,
+                        'previous' => $p_shorts + $p_links,
+                        'diff' => ($c_shorts + $c_links) - ($p_shorts + $p_links),
+                        'change' => calc_percentage_change($c_shorts + $c_links, $p_shorts + $p_links),
+                    ],
                     'ad_clicks' => [
-                        'title' => 'نقرات الإعلانات والبنرات',
+                        'title' => 'نقرات البنرات والإعلانات',
                         'current' => $c_ads,
                         'previous' => $p_ads,
                         'diff' => $c_ads - $p_ads,
                         'change' => calc_percentage_change($c_ads, $p_ads),
                     ],
                     'posts' => [
-                        'title' => 'المقالات الجديدة',
+                        'title' => 'المقالات المنشورة',
                         'current' => $c_posts,
                         'previous' => $p_posts,
                         'diff' => $c_posts - $p_posts,
@@ -1233,32 +1767,33 @@ try {
                         'change' => calc_percentage_change($c_cmts, $p_cmts),
                     ],
                     'links' => [
-                        'title' => 'الروابط المختصرة',
+                        'title' => 'نقرات الروابط المختصرة',
                         'current' => $c_links,
                         'previous' => $p_links,
                         'diff' => $c_links - $p_links,
                         'change' => calc_percentage_change($c_links, $p_links),
                     ],
+                    'blocked_bots' => [
+                        'title' => 'البوتات الخبيثة الممنوعة',
+                        'current' => $c_blocked,
+                        'previous' => $p_blocked,
+                        'diff' => $c_blocked - $p_blocked,
+                        'change' => calc_percentage_change($c_blocked, $p_blocked),
+                    ],
                 ]
             ]);
             break;
 
-        // ================= ANALYTICS: TOP ARTICLES TABLE =================
+        // ================= ANALYTICS: TOP ARTICLES / SHORT POSTS TABLE =================
         case 'analytics_top_posts':
             $page = max(1, (int) ($_GET['page'] ?? 1));
-            $per_page = max(5, min(50, (int) ($_GET['per_page'] ?? 12)));
+            $per_page = max(5, min(500, (int) ($_GET['per_page'] ?? 12)));
             $offset = ($page - 1) * $per_page;
             $search = trim($_GET['search'] ?? '');
-            $sortBy = $_GET['sort_by'] ?? 'views';
+            $sortBy = $_GET['sort_by'] ?? 'period_visits';
             $order = strtoupper($_GET['order'] ?? 'DESC') === 'ASC' ? 'ASC' : 'DESC';
             $catId = !empty($_GET['category_id']) ? (int) $_GET['category_id'] : null;
-
-            $sortColumnMap = [
-                'views' => 'p.views',
-                'id' => 'p.id',
-                'created_at' => 'p.created_at',
-            ];
-            $sqlSort = $sortColumnMap[$sortBy] ?? 'p.views';
+            $contentType = $_GET['content_type'] ?? 'article'; // 'article' | 'post' | 'all'
 
             $range = $_GET['range'] ?? 'last_7_days';
             $cStart = $_GET['start_date'] ?? null;
@@ -1266,13 +1801,23 @@ try {
             $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
             $c_start = $dateInfo['curr_start'];
             $c_end = $dateInfo['curr_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
             $trackCol = get_news_tracking_date_col($pdo);
+            $ntBotFilter = bot_sql_exclude_condition('t');
 
-            $where = ['1=1'];
+            $where = ['p.deleted_at IS NULL'];
             $params = [];
 
+            if ($contentType === 'article') {
+                $where[] = "(p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')";
+            } elseif ($contentType === 'post') {
+                $where[] = "p.post_type = 'post'";
+            }
+
             if (!empty($search)) {
-                $where[] = '(p.title LIKE ? OR p.short_code LIKE ?)';
+                $where[] = '(p.title LIKE ? OR p.short_code LIKE ? OR p.slug LIKE ?)';
+                $params[] = '%' . $search . '%';
                 $params[] = '%' . $search . '%';
                 $params[] = '%' . $search . '%';
             }
@@ -1295,56 +1840,61 @@ try {
             $total = (int) $countStmt->fetchColumn();
             $totalPages = max(1, (int) ceil($total / $per_page));
 
-            // Fast 2-step retrieval: First fetch the 12 target posts without heavy subqueries
+            // Support sorting by period_visits, comments, views, created_at, id
+            $selectPeriodSub = "(SELECT COUNT(*) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date BETWEEN '$c_start_d' AND '$c_end_d')";
+            $selectUniqueSub = "(SELECT COUNT(DISTINCT sv.visitor_hash) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date BETWEEN '$c_start_d' AND '$c_end_d')";
+            $selectCmtSub    = "(SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND nc.deleted_at IS NULL)";
+
+            $sortColumnMap = [
+                'views'         => 'p.views',
+                'id'            => 'p.id',
+                'created_at'    => 'p.created_at',
+                'period_visits' => 'period_visits',
+                'comments'      => 'comments_count',
+            ];
+            $sqlSort = $sortColumnMap[$sortBy] ?? 'period_visits';
+
             $sql = "
-                SELECT p.id, p.title, p.status, p.views, p.created_at, p.image, p.short_code,
-                       c.name AS category_name
+                SELECT p.id, p.title, p.slug, p.post_type, p.status, p.views, p.created_at, p.image, p.short_code,
+                       c.name AS category_name,
+                       $selectPeriodSub AS period_visits,
+                       $selectUniqueSub AS period_unique_visitors,
+                       $selectCmtSub AS comments_count
                 FROM news_posts p
                 LEFT JOIN news_categories c ON c.id = p.category_id
                 WHERE $whereClause
-                ORDER BY $sqlSort $order, p.id DESC
+                ORDER BY $sqlSort $order, p.views DESC, p.id DESC
                 LIMIT $per_page OFFSET $offset
             ";
             $stmt = $pdo->prepare($sql);
             $stmt->execute($params);
             $posts = $stmt->fetchAll();
 
-            // Then batch-enrich ONLY those 12 posts with period visits & comments count
+            // Enrich with share/shortlink period hits if site_visits was 0 (historical dates)
             if (!empty($posts)) {
-                $postIds = array_column($posts, 'id');
                 $shortCodes = array_filter(array_column($posts, 'short_code'));
-
-                // Batch comments
-                $cmCounts = [];
-                if (!empty($postIds)) {
-                    $inIds = implode(',', array_map('intval', $postIds));
-                    try {
-                        $s = $pdo->query("SELECT post_id, COUNT(*) as c FROM news_comments WHERE post_id IN ($inIds) GROUP BY post_id");
-                        $cmCounts = $s->fetchAll(PDO::FETCH_KEY_PAIR);
-                    } catch (Exception $e) {
-                    }
-                }
-
-                // Batch period visits
-                $pvCounts = [];
+                $ntCounts = [];
                 if (!empty($shortCodes)) {
                     $placeholders = implode(',', array_fill(0, count($shortCodes), '?'));
                     try {
                         $s = $pdo->prepare("
-                            SELECT short_code, COUNT(*) as c 
-                            FROM news_tracking 
-                            WHERE short_code IN ($placeholders) AND $trackCol BETWEEN ? AND ? 
-                            GROUP BY short_code
+                            SELECT t.short_code, COUNT(*) as c 
+                            FROM news_tracking t
+                            WHERE t.short_code IN ($placeholders) AND t.$trackCol BETWEEN ? AND ? AND $ntBotFilter
+                            GROUP BY t.short_code
                         ");
                         $s->execute(array_merge(array_values($shortCodes), [$c_start, $c_end]));
-                        $pvCounts = $s->fetchAll(PDO::FETCH_KEY_PAIR);
+                        $ntCounts = $s->fetchAll(PDO::FETCH_KEY_PAIR);
                     } catch (Exception $e) {
                     }
                 }
-
                 foreach ($posts as &$p) {
-                    $p['comments_count'] = (int) ($cmCounts[$p['id']] ?? 0);
-                    $p['period_visits'] = (int) ($pvCounts[$p['short_code']] ?? 0);
+                    $svVisits = (int) ($p['period_visits'] ?? 0);
+                    $ntVisits = (int) ($ntCounts[$p['short_code']] ?? 0);
+                    $p['period_visits'] = $svVisits > 0 ? $svVisits : $ntVisits;
+                    $p['share_visits'] = $ntVisits;
+                    $p['period_unique_visitors'] = (int) ($p['period_unique_visitors'] ?? 0);
+                    $p['comments_count'] = (int) ($p['comments_count'] ?? 0);
                 }
                 unset($p);
             }
@@ -1361,10 +1911,208 @@ try {
             ]);
             break;
 
+        // ================= ANALYTICS: SHORTS REPORT (SHORT POSTS + SHORT LINKS) =================
+        case 'analytics_shorts_report':
+            $range = $_GET['range'] ?? 'last_7_days';
+            $cStart = $_GET['start_date'] ?? null;
+            $cEnd = $_GET['end_date'] ?? null;
+            $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $c_start = $dateInfo['curr_start'];
+            $c_end = $dateInfo['curr_end'];
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
+            $trackCol = get_news_tracking_date_col($pdo);
+            $ntBotFilter = bot_sql_exclude_condition('t');
+            $search = trim($_GET['search'] ?? '');
+
+            // 1) Short Posts (post_type = 'post')
+            $shortPosts = [];
+            $spWhere = ["p.deleted_at IS NULL", "p.post_type = 'post'"];
+            $spParams = [];
+            if ($search !== '') {
+                $spWhere[] = "(p.title LIKE ? OR p.slug LIKE ? OR p.short_code LIKE ? OR p.excerpt LIKE ?)";
+                $q = '%' . $search . '%';
+                array_push($spParams, $q, $q, $q, $q);
+            }
+            $spWhereSql = implode(' AND ', $spWhere);
+            try {
+                $spStmt = $pdo->prepare("
+                    SELECT p.id, p.title, p.slug, p.excerpt, p.image, p.short_code, p.status, p.views, p.created_at,
+                           c.name AS category_name,
+                           (SELECT COUNT(*) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date BETWEEN '$c_start_d' AND '$c_end_d') AS period_visits,
+                           (SELECT COUNT(DISTINCT sv.visitor_hash) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date BETWEEN '$c_start_d' AND '$c_end_d') AS period_unique,
+                           (SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND nc.deleted_at IS NULL) AS comments_count
+                    FROM news_posts p
+                    LEFT JOIN news_categories c ON c.id = p.category_id
+                    WHERE $spWhereSql
+                    ORDER BY period_visits DESC, p.views DESC, p.id DESC
+                    LIMIT 100
+                ");
+                $spStmt->execute($spParams);
+                $shortPosts = $spStmt->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            // 2) Short Links (/s/code)
+            $shortLinks = [];
+            $slWhere = ["s.deleted_at IS NULL"];
+            $slParams = [];
+            if ($search !== '') {
+                $slWhere[] = "(s.short_code LIKE ? OR s.destination_url LIKE ?)";
+                $q = '%' . $search . '%';
+                array_push($slParams, $q, $q);
+            }
+            $slWhereSql = implode(' AND ', $slWhere);
+            try {
+                $slStmt = $pdo->prepare("
+                    SELECT s.id, s.short_code, s.destination_url, s.clicks AS total_clicks, s.created_at,
+                           (SELECT COUNT(*) FROM news_tracking t WHERE t.short_code COLLATE utf8mb4_unicode_ci = s.short_code COLLATE utf8mb4_unicode_ci AND t.$trackCol BETWEEN '$c_start' AND '$c_end' AND $ntBotFilter) AS period_clicks,
+                           (SELECT COUNT(DISTINCT t.ip_address) FROM news_tracking t WHERE t.short_code COLLATE utf8mb4_unicode_ci = s.short_code COLLATE utf8mb4_unicode_ci AND t.$trackCol BETWEEN '$c_start' AND '$c_end' AND $ntBotFilter) AS period_unique_ips
+                    FROM short_links s
+                    WHERE $slWhereSql
+                    ORDER BY period_clicks DESC, s.clicks DESC, s.id DESC
+                    LIMIT 100
+                ");
+                $slStmt->execute($slParams);
+                $shortLinks = $slStmt->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            echo json_encode([
+                'success'     => true,
+                'short_posts' => $shortPosts,
+                'short_links' => $shortLinks,
+                'summary'     => [
+                    'short_posts_count'         => count($shortPosts),
+                    'short_posts_period_visits' => array_sum(array_map('intval', array_column($shortPosts, 'period_visits'))),
+                    'short_posts_total_views'   => array_sum(array_map('intval', array_column($shortPosts, 'views'))),
+                    'short_links_count'         => count($shortLinks),
+                    'short_links_period_clicks' => array_sum(array_map('intval', array_column($shortLinks, 'period_clicks'))),
+                    'short_links_total_clicks'  => array_sum(array_map('intval', array_column($shortLinks, 'total_clicks'))),
+                ],
+            ]);
+            break;
+
+        // ================= ANALYTICS: BANNERS REPORT (PER-BANNER PERFORMANCE) =================
+        case 'analytics_banners_report':
+            $range = $_GET['range'] ?? 'last_7_days';
+            $cStart = $_GET['start_date'] ?? null;
+            $cEnd = $_GET['end_date'] ?? null;
+            $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $c_start = $dateInfo['curr_start'];
+            $c_end = $dateInfo['curr_end'];
+            $jbBotFilter = bot_sql_exclude_condition();
+            $bannerMap = get_banner_catalog_map($pdo);
+
+            $agg = [];
+            try {
+                $stmt = $pdo->prepare("
+                    SELECT product_id,
+                           COUNT(*) AS total_clicks,
+                           SUM(CASE WHEN clicked_at BETWEEN ? AND ? THEN 1 ELSE 0 END) AS period_clicks,
+                           COUNT(DISTINCT CASE WHEN clicked_at BETWEEN ? AND ? THEN ip_hash END) AS period_unique_ips,
+                           COUNT(DISTINCT ip_hash) AS total_unique_ips,
+                           SUM(CASE WHEN clicked_at BETWEEN ? AND ? AND device_type = 'mobile' THEN 1 ELSE 0 END) AS mobile_clicks,
+                           SUM(CASE WHEN clicked_at BETWEEN ? AND ? AND device_type = 'desktop' THEN 1 ELSE 0 END) AS desktop_clicks,
+                           MAX(clicked_at) AS last_click
+                    FROM jb_promo_clicks
+                    WHERE $jbBotFilter AND product_id IS NOT NULL AND product_id != ''
+                    GROUP BY product_id
+                ");
+                $stmt->execute([$c_start, $c_end, $c_start, $c_end, $c_start, $c_end, $c_start, $c_end]);
+                foreach ($stmt->fetchAll() as $row) {
+                    $agg[(string) $row['product_id']] = $row;
+                }
+            } catch (Exception $e) {
+            }
+
+            $bannersList = [];
+            $seenIds = [];
+            foreach ($bannerMap as $key => $meta) {
+                // Avoid duplicate entry for legacy cb_<id> when slug exists
+                if (strpos($key, 'cb_') === 0 && !empty($meta['slug']) && isset($bannerMap[$meta['slug']])) {
+                    continue;
+                }
+                $pid = $meta['id'];
+                if (isset($seenIds[$pid])) {
+                    continue;
+                }
+                $seenIds[$pid] = true;
+
+                $c = $agg[$pid] ?? ['total_clicks' => 0, 'period_clicks' => 0, 'period_unique_ips' => 0, 'total_unique_ips' => 0, 'mobile_clicks' => 0, 'desktop_clicks' => 0, 'last_click' => null];
+                // Merge legacy cb_<db_id> if applicable
+                if ($meta['type'] === 'custom' && !empty($meta['db_id']) && isset($agg['cb_' . $meta['db_id']])) {
+                    $leg = $agg['cb_' . $meta['db_id']];
+                    $c['total_clicks'] += (int) $leg['total_clicks'];
+                    $c['period_clicks'] += (int) $leg['period_clicks'];
+                    $c['period_unique_ips'] += (int) $leg['period_unique_ips'];
+                    $c['total_unique_ips'] += (int) $leg['total_unique_ips'];
+                    $c['mobile_clicks'] += (int) $leg['mobile_clicks'];
+                    $c['desktop_clicks'] += (int) $leg['desktop_clicks'];
+                }
+
+                $bannersList[] = [
+                    'id'                => $pid,
+                    'name'              => $meta['name'],
+                    'image'             => $meta['image'],
+                    'url'               => $meta['url'],
+                    'type'              => $meta['type'],
+                    'type_label'        => $meta['type_label'],
+                    'is_active'         => $meta['is_active'],
+                    'period_clicks'     => (int) $c['period_clicks'],
+                    'period_unique_ips' => (int) $c['period_unique_ips'],
+                    'total_clicks'      => (int) $c['total_clicks'],
+                    'total_unique_ips'  => (int) $c['total_unique_ips'],
+                    'mobile_clicks'     => (int) $c['mobile_clicks'],
+                    'desktop_clicks'    => (int) $c['desktop_clicks'],
+                    'last_click'        => $c['last_click'],
+                ];
+            }
+
+            // Include any orphan clicks from deleted/unlisted product_ids
+            foreach ($agg as $pid => $c) {
+                if (isset($bannerMap[$pid])) {
+                    continue;
+                }
+                $bannersList[] = [
+                    'id'                => $pid,
+                    'name'              => 'عرض #' . $pid,
+                    'image'             => '',
+                    'url'               => '',
+                    'type'              => 'other',
+                    'type_label'        => 'أخرى',
+                    'is_active'         => 0,
+                    'period_clicks'     => (int) $c['period_clicks'],
+                    'period_unique_ips' => (int) $c['period_unique_ips'],
+                    'total_clicks'      => (int) $c['total_clicks'],
+                    'total_unique_ips'  => (int) $c['total_unique_ips'],
+                    'mobile_clicks'     => (int) $c['mobile_clicks'],
+                    'desktop_clicks'    => (int) $c['desktop_clicks'],
+                    'last_click'        => $c['last_click'],
+                ];
+            }
+
+            usort($bannersList, function ($a, $b) {
+                $cmp = $b['period_clicks'] <=> $a['period_clicks'];
+                return $cmp !== 0 ? $cmp : ($b['total_clicks'] <=> $a['total_clicks']);
+            });
+
+            echo json_encode([
+                'success' => true,
+                'banners' => $bannersList,
+                'summary' => [
+                    'total_banners'      => count($bannersList),
+                    'period_clicks'      => array_sum(array_column($bannersList, 'period_clicks')),
+                    'all_time_clicks'    => array_sum(array_column($bannersList, 'total_clicks')),
+                    'top_banner'         => $bannersList[0]['name'] ?? '—',
+                ],
+            ]);
+            break;
+
         // ================= ANALYTICS: ADS & BANNERS TRACKING TABLE =================
         case 'analytics_promo_clicks':
             $page = max(1, (int) ($_GET['page'] ?? 1));
-            $per_page = max(5, min(50, (int) ($_GET['per_page'] ?? 15)));
+            $per_page = max(5, min(500, (int) ($_GET['per_page'] ?? 15)));
             $offset = ($page - 1) * $per_page;
             $search = trim($_GET['search'] ?? '');
             $source = trim($_GET['product_id'] ?? ($_GET['ad_source'] ?? ''));
@@ -1373,30 +2121,27 @@ try {
             $cStart = $_GET['start_date'] ?? null;
             $cEnd = $_GET['end_date'] ?? null;
             $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $jbBotFilter = bot_sql_exclude_condition('c');
+            $bannerMap = get_banner_catalog_map($pdo);
 
-            $where = ["(user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')"];
+            $where = [$jbBotFilter];
             $params = [];
 
-            if (!empty($_GET['filter_date_range']) && $_GET['filter_date_range'] === '1') {
-                $where[] = 'clicked_at BETWEEN ? AND ?';
+            if (!isset($_GET['filter_date_range']) || $_GET['filter_date_range'] === '1') {
+                $where[] = 'c.clicked_at BETWEEN ? AND ?';
                 $params[] = $dateInfo['curr_start'];
                 $params[] = $dateInfo['curr_end'];
             }
 
             if (!empty($source)) {
-                $where[] = 'product_id = ?';
+                $where[] = 'c.product_id = ?';
                 $params[] = $source;
             }
 
             if (!empty($search)) {
-                $where[] = '(product_id LIKE ? OR post_id LIKE ? OR page_url LIKE ? OR device_type LIKE ? OR referrer LIKE ? OR ip_hash LIKE ? OR user_agent LIKE ?)';
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
+                $where[] = '(c.product_id LIKE ? OR c.post_id LIKE ? OR c.page_url LIKE ? OR c.device_type LIKE ? OR c.referrer LIKE ? OR c.ip_hash LIKE ? OR p.title LIKE ?)';
+                $q = "%$search%";
+                array_push($params, $q, $q, $q, $q, $q, $q, $q);
             }
 
             $whereClause = implode(' AND ', $where);
@@ -1407,31 +2152,41 @@ try {
             $sourceSummary = [];
 
             try {
-                $countStmt = $pdo->prepare("SELECT COUNT(*) FROM jb_promo_clicks WHERE $whereClause");
+                $countStmt = $pdo->prepare("SELECT COUNT(*) FROM jb_promo_clicks c LEFT JOIN news_posts p ON p.id = c.post_id WHERE $whereClause");
                 $countStmt->execute($params);
                 $total = (int) $countStmt->fetchColumn();
                 $totalPages = max(1, (int) ceil($total / $per_page));
 
                 $sql = "
-                    SELECT id, product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer, clicked_at
-                    FROM jb_promo_clicks
+                    SELECT c.id, c.product_id, c.post_id, c.page_url, c.device_type, c.user_agent, c.ip_hash, c.referrer, c.clicked_at,
+                           p.title AS post_title
+                    FROM jb_promo_clicks c
+                    LEFT JOIN news_posts p ON p.id = c.post_id
                     WHERE $whereClause
-                    ORDER BY clicked_at DESC, id DESC
+                    ORDER BY c.clicked_at DESC, c.id DESC
                     LIMIT $per_page OFFSET $offset
                 ";
                 $stmt = $pdo->prepare($sql);
                 $stmt->execute($params);
                 $clicks = $stmt->fetchAll();
+                foreach ($clicks as &$clk) {
+                    $pid = (string) ($clk['product_id'] ?? '');
+                    $clk['banner_name'] = $bannerMap[$pid]['name'] ?? $pid;
+                    $clk['banner_type'] = $bannerMap[$pid]['type_label'] ?? 'إعلان';
+                }
+                unset($clk);
 
-                $sStmt = $pdo->query(" 
-                    SELECT COALESCE(NULLIF(product_id, ''), 'بدون منتج') as source, COUNT(*) as clicks
-                    FROM jb_promo_clicks
-                    WHERE user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%'
+                $sStmt = $pdo->prepare("
+                    SELECT COALESCE(NULLIF(c.product_id, ''), 'بدون منتج') as source, COUNT(*) as clicks
+                    FROM jb_promo_clicks c
+                    WHERE c.clicked_at BETWEEN ? AND ? AND $jbBotFilter
                     GROUP BY source
                     ORDER BY clicks DESC
                 ");
+                $sStmt->execute([$dateInfo['curr_start'], $dateInfo['curr_end']]);
                 $sourceSummary = $sStmt->fetchAll();
-                $summaryStmt = $pdo->prepare("SELECT COUNT(*) AS total_clicks, COUNT(DISTINCT product_id) AS distinct_sources, COUNT(DISTINCT ip_hash) AS distinct_ips FROM jb_promo_clicks WHERE $whereClause");
+
+                $summaryStmt = $pdo->prepare("SELECT COUNT(*) AS total_clicks, COUNT(DISTINCT c.product_id) AS distinct_sources, COUNT(DISTINCT c.ip_hash) AS distinct_ips FROM jb_promo_clicks c LEFT JOIN news_posts p ON p.id = c.post_id WHERE $whereClause");
                 $summaryStmt->execute($params);
                 $summary = $summaryStmt->fetch() ?: [];
             } catch (Exception $e) {
@@ -1440,11 +2195,12 @@ try {
                 break;
             }
 
+            $topRawId = $sourceSummary[0]['source'] ?? '';
             $summary = $summary ?? ['total_clicks' => $total, 'distinct_sources' => 0, 'distinct_ips' => 0];
             $summary['total_clicks'] = (int) ($summary['total_clicks'] ?? 0);
             $summary['distinct_sources'] = (int) ($summary['distinct_sources'] ?? 0);
             $summary['distinct_ips'] = (int) ($summary['distinct_ips'] ?? 0);
-            $summary['top_source'] = $sourceSummary[0]['source'] ?? '—';
+            $summary['top_source'] = $topRawId ? ($bannerMap[$topRawId]['name'] ?? $topRawId) : '—';
 
             echo json_encode([
                 'success' => true,
@@ -1460,61 +2216,74 @@ try {
             ]);
             break;
 
-        // ================= ANALYTICS: NEWS & VISITS TRACKING TABLE =================
+        // ================= ANALYTICS: HUMAN SITE VISITS LOG =================
         case 'analytics_news_tracking':
-            $trackCol = get_news_tracking_date_col($pdo);
             $page = max(1, (int) ($_GET['page'] ?? 1));
-            $per_page = max(5, min(50, (int) ($_GET['per_page'] ?? 15)));
+            $per_page = max(5, min(500, (int) ($_GET['per_page'] ?? 15)));
             $offset = ($page - 1) * $per_page;
             $search = trim($_GET['search'] ?? '');
+            $pageTypeFilter = trim($_GET['page_type'] ?? '');
 
             $range = $_GET['range'] ?? 'last_7_days';
             $cStart = $_GET['start_date'] ?? null;
             $cEnd = $_GET['end_date'] ?? null;
             $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
 
-            $where = ["(t.user_agent IS NULL OR t.user_agent NOT LIKE '%Mediapartners-Google%')"];
+            $where = ['1=1'];
             $params = [];
 
-            if (!empty($_GET['filter_date_range']) && $_GET['filter_date_range'] === '1') {
-                $where[] = "t.$trackCol BETWEEN ? AND ?";
-                $params[] = $dateInfo['curr_start'];
-                $params[] = $dateInfo['curr_end'];
+            if (!isset($_GET['filter_date_range']) || $_GET['filter_date_range'] === '1') {
+                $where[] = "sv.visit_date BETWEEN ? AND ?";
+                $params[] = $c_start_d;
+                $params[] = $c_end_d;
             }
-
+            if ($pageTypeFilter !== '' && in_array($pageTypeFilter, ['home', 'article', 'short_post', 'category', 'short_link'], true)) {
+                $where[] = "sv.page_type = ?";
+                $params[] = $pageTypeFilter;
+            }
             if (!empty($search)) {
-                $where[] = '(t.short_code LIKE ? OR t.country LIKE ? OR t.city LIKE ? OR t.referer LIKE ? OR p.title LIKE ?)';
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
-                $params[] = "%$search%";
+                $where[] = '(sv.page_url LIKE ? OR sv.short_code LIKE ? OR sv.country LIKE ? OR sv.source_domain LIKE ? OR sv.ip_address LIKE ? OR p.title LIKE ?)';
+                $q = "%$search%";
+                array_push($params, $q, $q, $q, $q, $q, $q);
             }
 
             $whereClause = implode(' AND ', $where);
-
             $total = 0;
             $totalPages = 1;
             $visits = [];
+            $summary = ['total_visits' => 0, 'unique_visitors' => 0, 'distinct_countries' => 0, 'distinct_ips' => 0];
 
             try {
-                $countStmt = $pdo->prepare("
-                    SELECT COUNT(*) 
-                    FROM news_tracking t 
-                    LEFT JOIN news_posts p ON p.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                $sumStmt = $pdo->prepare("
+                    SELECT COUNT(*) AS total_visits,
+                           COUNT(DISTINCT sv.visitor_hash) AS unique_visitors,
+                           COUNT(DISTINCT NULLIF(sv.country, '')) AS distinct_countries,
+                           COUNT(DISTINCT sv.ip_address) AS distinct_ips
+                    FROM site_visits sv
+                    LEFT JOIN news_posts p ON p.id = sv.post_id
                     WHERE $whereClause
                 ");
-                $countStmt->execute($params);
-                $total = (int) $countStmt->fetchColumn();
+                $sumStmt->execute($params);
+                $sumRow = $sumStmt->fetch() ?: [];
+                $total = (int) ($sumRow['total_visits'] ?? 0);
                 $totalPages = max(1, (int) ceil($total / $per_page));
+                $summary = [
+                    'total_visits'       => $total,
+                    'unique_visitors'    => (int) ($sumRow['unique_visitors'] ?? 0),
+                    'distinct_countries' => (int) ($sumRow['distinct_countries'] ?? 0),
+                    'distinct_ips'       => (int) ($sumRow['distinct_ips'] ?? 0),
+                ];
 
                 $sql = "
-                    SELECT t.id, t.short_code, t.ip_address, t.referer, t.country, t.city, t.$trackCol AS visited_at,
-                           p.id AS post_id, p.title AS post_title
-                    FROM news_tracking t
-                    LEFT JOIN news_posts p ON p.short_code COLLATE utf8mb4_unicode_ci = t.short_code COLLATE utf8mb4_unicode_ci
+                    SELECT sv.id, sv.page_type, sv.post_id, sv.short_code, sv.page_url, sv.referer, sv.source_domain,
+                           sv.device_type, sv.browser, sv.os, sv.country, sv.city, sv.ip_address, sv.created_at AS visited_at,
+                           p.title AS post_title
+                    FROM site_visits sv
+                    LEFT JOIN news_posts p ON p.id = sv.post_id
                     WHERE $whereClause
-                    ORDER BY t.$trackCol DESC, t.id DESC
+                    ORDER BY sv.id DESC
                     LIMIT $per_page OFFSET $offset
                 ";
                 $stmt = $pdo->prepare($sql);
@@ -1525,7 +2294,8 @@ try {
 
             echo json_encode([
                 'success' => true,
-                'visits' => $visits,
+                'summary' => $summary,
+                'visits'  => $visits,
                 'pagination' => [
                     'page' => $page,
                     'per_page' => $per_page,
@@ -1533,6 +2303,209 @@ try {
                     'total_pages' => $totalPages,
                 ]
             ]);
+            break;
+
+        // ================= BOTS & FIREWALL: OVERVIEW + WHICH BOTS ENTERED =================
+        case 'analytics_bots_overview':
+            $range = $_GET['range'] ?? 'last_7_days';
+            $cStart = $_GET['start_date'] ?? null;
+            $cEnd = $_GET['end_date'] ?? null;
+            $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+            $c_start_d = $dateInfo['curr_start_d'];
+            $c_end_d = $dateInfo['curr_end_d'];
+
+            $stats = [
+                'total_hits' => 0,
+                'good_hits' => 0,
+                'blocked_hits' => 0,
+                'suspicious_hits' => 0,
+                'unique_bot_ips' => 0,
+                'unique_bot_names' => 0,
+                'active_rules' => 0,
+            ];
+            $botSummary = [];
+
+            try {
+                $sStmt = $pdo->prepare("
+                    SELECT COUNT(*) AS total_hits,
+                           SUM(CASE WHEN classification = 'good_bot' THEN 1 ELSE 0 END) AS good_hits,
+                           SUM(CASE WHEN action_taken = 'blocked' THEN 1 ELSE 0 END) AS blocked_hits,
+                           SUM(CASE WHEN classification = 'suspicious_bot' AND action_taken = 'allowed' THEN 1 ELSE 0 END) AS suspicious_hits,
+                           COUNT(DISTINCT ip_address) AS unique_bot_ips,
+                           COUNT(DISTINCT bot_name) AS unique_bot_names
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                ");
+                $sStmt->execute([$c_start_d, $c_end_d]);
+                $sRow = $sStmt->fetch() ?: [];
+                foreach ($sRow as $k => $v) {
+                    $stats[$k] = (int) $v;
+                }
+                $stats['active_rules'] = (int) $pdo->query("SELECT COUNT(*) FROM bot_rules WHERE is_active = 1")->fetchColumn();
+
+                $gStmt = $pdo->prepare("
+                    SELECT bot_name,
+                           bot_category,
+                           classification,
+                           action_taken,
+                           COUNT(*) AS hits,
+                           COUNT(DISTINCT ip_address) AS unique_ips,
+                           MAX(created_at) AS last_seen,
+                           MAX(block_reason) AS sample_reason,
+                           MAX(request_uri) AS sample_uri
+                    FROM bot_logs
+                    WHERE visit_date BETWEEN ? AND ?
+                    GROUP BY bot_name, bot_category, classification, action_taken
+                    ORDER BY hits DESC
+                    LIMIT 100
+                ");
+                $gStmt->execute([$c_start_d, $c_end_d]);
+                $botSummary = $gStmt->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            $rules = [];
+            try {
+                $rules = $pdo->query("SELECT id, rule_type, pattern, action, note, hits, is_active, created_at FROM bot_rules ORDER BY id DESC")->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            $botSettings = [
+                'bot_guard_enabled'       => get_setting('bot_guard_enabled', '1'),
+                'bot_block_malicious'     => get_setting('bot_block_malicious', '1'),
+                'bot_block_scrapers'      => get_setting('bot_block_scrapers', '1'),
+                'bot_rate_limit_per_min'  => get_setting('bot_rate_limit_per_min', '90'),
+                'bot_auto_block_on_probe' => get_setting('bot_auto_block_on_probe', '1'),
+            ];
+
+            echo json_encode([
+                'success'     => true,
+                'stats'       => $stats,
+                'bot_summary' => $botSummary,
+                'rules'       => $rules,
+                'settings'    => $botSettings,
+            ]);
+            break;
+
+        // ================= BOTS & FIREWALL: DETAILED LOG =================
+        case 'analytics_bots_logs':
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            $per_page = max(5, min(100, (int) ($_GET['per_page'] ?? 20)));
+            $offset = ($page - 1) * $per_page;
+            $statusFilter = trim($_GET['status'] ?? ''); // '' | 'blocked' | 'allowed' | 'malicious_bot' | 'good_bot'
+            $search = trim($_GET['search'] ?? '');
+
+            $range = $_GET['range'] ?? 'last_7_days';
+            $cStart = $_GET['start_date'] ?? null;
+            $cEnd = $_GET['end_date'] ?? null;
+            $dateInfo = resolve_analytics_date_range($range, $cStart, $cEnd);
+
+            $where = ['visit_date BETWEEN ? AND ?'];
+            $params = [$dateInfo['curr_start_d'], $dateInfo['curr_end_d']];
+
+            if ($statusFilter === 'blocked' || $statusFilter === 'allowed') {
+                $where[] = 'action_taken = ?';
+                $params[] = $statusFilter;
+            } elseif (in_array($statusFilter, ['good_bot', 'suspicious_bot', 'malicious_bot'], true)) {
+                $where[] = 'classification = ?';
+                $params[] = $statusFilter;
+            }
+
+            if ($search !== '') {
+                $where[] = '(bot_name LIKE ? OR ip_address LIKE ? OR request_uri LIKE ? OR user_agent LIKE ? OR block_reason LIKE ?)';
+                $q = "%$search%";
+                array_push($params, $q, $q, $q, $q, $q);
+            }
+
+            $whereClause = implode(' AND ', $where);
+            $total = 0;
+            $logs = [];
+            try {
+                $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM bot_logs WHERE $whereClause");
+                $cntStmt->execute($params);
+                $total = (int) $cntStmt->fetchColumn();
+
+                $stmt = $pdo->prepare("
+                    SELECT id, bot_name, bot_category, classification, action_taken, block_reason,
+                           ip_address, user_agent, request_uri, referer, http_method, created_at
+                    FROM bot_logs
+                    WHERE $whereClause
+                    ORDER BY id DESC
+                    LIMIT $per_page OFFSET $offset
+                ");
+                $stmt->execute($params);
+                $logs = $stmt->fetchAll();
+            } catch (Exception $e) {
+            }
+
+            echo json_encode([
+                'success' => true,
+                'logs'    => $logs,
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $per_page,
+                    'total' => $total,
+                    'total_pages' => max(1, (int) ceil($total / $per_page)),
+                ],
+            ]);
+            break;
+
+        // ================= BOTS & FIREWALL: RULES & SETTINGS CRUD =================
+        case 'save_bot_rule':
+            $ruleType = $_POST['rule_type'] ?? 'ua_pattern';
+            $pattern = trim((string) ($_POST['pattern'] ?? ''));
+            $ruleAction = ($_POST['rule_action'] ?? 'block') === 'allow' ? 'allow' : 'block';
+            $note = trim((string) ($_POST['note'] ?? ''));
+
+            if (!in_array($ruleType, ['ip', 'ua_pattern', 'bot_name'], true) || $pattern === '') {
+                echo json_encode(['success' => false, 'message' => 'يرجى تحديد نوع القاعدة والقيمة المطلوبة.']);
+                break;
+            }
+            if ($ruleType === 'ip' && !filter_var($pattern, FILTER_VALIDATE_IP)) {
+                echo json_encode(['success' => false, 'message' => 'عنوان IP غير صالح.']);
+                break;
+            }
+
+            try {
+                $stmt = $pdo->prepare("
+                    INSERT INTO bot_rules (rule_type, pattern, action, note, is_active)
+                    VALUES (?, ?, ?, ?, 1)
+                    ON DUPLICATE KEY UPDATE action = VALUES(action), note = VALUES(note), is_active = 1
+                ");
+                $stmt->execute([$ruleType, $pattern, $ruleAction, $note !== '' ? $note : null]);
+                echo json_encode(['success' => true, 'message' => $ruleAction === 'block' ? "تم حظر ({$pattern}) بنجاح." : "تم السماح لـ ({$pattern}) بنجاح."]);
+            } catch (Exception $e) {
+                echo json_encode(['success' => false, 'message' => 'تعذر حفظ القاعدة: ' . $e->getMessage()]);
+            }
+            break;
+
+        case 'toggle_bot_rule':
+            $id = (int) ($_POST['id'] ?? 0);
+            $isActive = (int) ($_POST['is_active'] ?? 0) ? 1 : 0;
+            $pdo->prepare("UPDATE bot_rules SET is_active = ? WHERE id = ?")->execute([$isActive, $id]);
+            echo json_encode(['success' => true, 'message' => $isActive ? 'تم تفعيل القاعدة.' : 'تم تعطيل القاعدة.']);
+            break;
+
+        case 'delete_bot_rule':
+            $id = (int) ($_POST['id'] ?? 0);
+            $pdo->prepare("DELETE FROM bot_rules WHERE id = ?")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم حذف القاعدة.']);
+            break;
+
+        case 'save_bot_settings':
+            $keys = ['bot_guard_enabled', 'bot_block_malicious', 'bot_block_scrapers', 'bot_rate_limit_per_min', 'bot_auto_block_on_probe'];
+            foreach ($keys as $k) {
+                if (isset($_POST[$k])) {
+                    $val = trim((string) $_POST[$k]);
+                    if ($k === 'bot_rate_limit_per_min') {
+                        $val = (string) max(0, min(2000, (int) $val));
+                    } else {
+                        $val = ($val === '1' || $val === 'true') ? '1' : '0';
+                    }
+                    save_setting($k, $val);
+                }
+            }
+            echo json_encode(['success' => true, 'message' => 'تم حفظ إعدادات حماية البوتات بنجاح.']);
             break;
 
         // ================= GOOGLE MEDIAPARTNERS CRAWL LOG =================
@@ -1573,13 +2546,18 @@ try {
                        COALESCE(SUM(p.views), 0) AS total_views,
                        COALESCE(ROUND(AVG(p.views)), 0) AS avg_views,
                        (
+                         SELECT COUNT(*)
+                         FROM site_visits sv
+                         WHERE sv.category_id = c.id AND sv.visit_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+                       ) AS visits_7d,
+                       (
                          SELECT COUNT(cm.id)
                          FROM news_comments cm
                          JOIN news_posts np ON np.id = cm.post_id
-                         WHERE np.category_id = c.id
+                         WHERE np.category_id = c.id AND cm.deleted_at IS NULL
                        ) AS comments_count
                 FROM news_categories c
-                LEFT JOIN news_posts p ON p.category_id = c.id
+                LEFT JOIN news_posts p ON p.category_id = c.id AND p.deleted_at IS NULL
                 GROUP BY c.id, c.name, c.slug, c.status, c.show_in_header
                 ORDER BY total_views DESC, posts_count DESC
             ");
@@ -1591,26 +2569,107 @@ try {
 
         // ================= OVERVIEW STATS =================
         case 'get_stats':
-            $total_posts = $pdo->query("SELECT COUNT(*) FROM news_posts WHERE deleted_at IS NULL")->fetchColumn();
-            $total_views = $pdo->query("SELECT SUM(views) FROM news_posts WHERE deleted_at IS NULL")->fetchColumn() ?: 0;
-            $total_cats = $pdo->query("SELECT COUNT(*) FROM news_categories")->fetchColumn();
-            $total_comments = $pdo->query("SELECT COUNT(*) FROM news_comments")->fetchColumn();
+            $total_posts = (int) $pdo->query("SELECT COUNT(*) FROM news_posts WHERE deleted_at IS NULL AND (post_type = 'article' OR post_type IS NULL OR post_type = '')")->fetchColumn();
+            $total_shorts = (int) $pdo->query("SELECT COUNT(*) FROM news_posts WHERE deleted_at IS NULL AND post_type = 'post'")->fetchColumn();
+            $total_short_links = (int) $pdo->query("SELECT COUNT(*) FROM short_links WHERE deleted_at IS NULL")->fetchColumn();
+            $total_views = (int) ($pdo->query("SELECT SUM(views) FROM news_posts WHERE deleted_at IS NULL")->fetchColumn() ?: 0);
+            $total_cats = (int) $pdo->query("SELECT COUNT(*) FROM news_categories")->fetchColumn();
+            $total_comments = (int) $pdo->query("SELECT COUNT(*) FROM news_comments WHERE deleted_at IS NULL")->fetchColumn();
 
             $active_banners = 0;
             try {
-                $active_banners = $pdo->query("SELECT COUNT(*) FROM 9s_custom_banners WHERE is_active = 1")->fetchColumn();
+                $active_banners = (int) $pdo->query("SELECT COUNT(*) FROM 9s_custom_banners WHERE is_active = 1 AND deleted_at IS NULL")->fetchColumn();
+            } catch (Exception $e) {
+            }
+
+            $today = [
+                'visitors' => 0, 'visits' => 0, 'article_visits' => 0, 'short_visits' => 0,
+                'banner_clicks' => 0, 'good_bots' => 0, 'blocked_bots' => 0,
+            ];
+            $top_posts = [];
+            $top_shorts = [];
+            $top_banners = [];
+            $recent_bots = [];
+            $jbBotFilter = bot_sql_exclude_condition();
+            $bannerMap = get_banner_catalog_map($pdo);
+
+            try {
+                $tRow = $pdo->query("
+                    SELECT COUNT(DISTINCT visitor_hash) AS uv,
+                           COUNT(*) AS tv,
+                           SUM(CASE WHEN page_type = 'article' THEN 1 ELSE 0 END) AS art,
+                           SUM(CASE WHEN page_type IN ('short_post','short_link') THEN 1 ELSE 0 END) AS sh
+                    FROM site_visits WHERE visit_date = CURDATE()
+                ")->fetch() ?: [];
+                $today['visitors'] = (int) ($tRow['uv'] ?? 0);
+                $today['visits'] = (int) ($tRow['tv'] ?? 0);
+                $today['article_visits'] = (int) ($tRow['art'] ?? 0);
+                $today['short_visits'] = (int) ($tRow['sh'] ?? 0);
+
+                $today['banner_clicks'] = (int) $pdo->query("SELECT COUNT(*) FROM jb_promo_clicks WHERE DATE(clicked_at) = CURDATE() AND $jbBotFilter")->fetchColumn();
+
+                $bRow = $pdo->query("
+                    SELECT SUM(CASE WHEN action_taken = 'allowed' THEN 1 ELSE 0 END) AS g,
+                           SUM(CASE WHEN action_taken = 'blocked' THEN 1 ELSE 0 END) AS b
+                    FROM bot_logs WHERE visit_date = CURDATE()
+                ")->fetch() ?: [];
+                $today['good_bots'] = (int) ($bRow['g'] ?? 0);
+                $today['blocked_bots'] = (int) ($bRow['b'] ?? 0);
+
+                $top_posts = $pdo->query("
+                    SELECT p.id, p.title, p.slug, p.views,
+                           (SELECT COUNT(*) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)) AS visits_7d
+                    FROM news_posts p
+                    WHERE p.deleted_at IS NULL AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
+                    ORDER BY visits_7d DESC, p.views DESC LIMIT 5
+                ")->fetchAll();
+
+                $top_shorts = $pdo->query("
+                    SELECT p.id, p.title, p.slug, p.views,
+                           (SELECT COUNT(*) FROM site_visits sv WHERE sv.post_id = p.id AND sv.visit_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)) AS visits_7d
+                    FROM news_posts p
+                    WHERE p.deleted_at IS NULL AND p.post_type = 'post'
+                    ORDER BY visits_7d DESC, p.views DESC LIMIT 5
+                ")->fetchAll();
+
+                $bTop = $pdo->query("
+                    SELECT product_id, COUNT(*) AS clicks_7d
+                    FROM jb_promo_clicks
+                    WHERE clicked_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND $jbBotFilter AND product_id IS NOT NULL AND product_id != ''
+                    GROUP BY product_id ORDER BY clicks_7d DESC LIMIT 5
+                ")->fetchAll();
+                foreach ($bTop as $bt) {
+                    $pid = (string) $bt['product_id'];
+                    $top_banners[] = [
+                        'id'        => $pid,
+                        'name'      => $bannerMap[$pid]['name'] ?? $pid,
+                        'clicks_7d' => (int) $bt['clicks_7d'],
+                    ];
+                }
+
+                $recent_bots = $pdo->query("
+                    SELECT bot_name, classification, action_taken, ip_address, request_uri, created_at
+                    FROM bot_logs ORDER BY id DESC LIMIT 6
+                ")->fetchAll();
             } catch (Exception $e) {
             }
 
             echo json_encode([
                 'success' => true,
                 'stats' => [
-                    'posts' => (int) $total_posts,
-                    'views' => (int) $total_views,
-                    'categories' => (int) $total_cats,
-                    'comments' => (int) $total_comments,
-                    'banners' => (int) $active_banners
-                ]
+                    'posts'       => $total_posts,
+                    'shorts'      => $total_shorts,
+                    'short_links' => $total_short_links,
+                    'views'       => $total_views,
+                    'categories'  => $total_cats,
+                    'comments'    => $total_comments,
+                    'banners'     => $active_banners,
+                ],
+                'today'       => $today,
+                'top_posts'   => $top_posts,
+                'top_shorts'  => $top_shorts,
+                'top_banners' => $top_banners,
+                'recent_bots' => $recent_bots,
             ]);
             break;
 
@@ -2172,7 +3231,8 @@ try {
         $per_page = 50;
         $offset = ($page - 1) * $per_page;
 
-        $botFilter = "(user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')";
+        $botFilter = bot_sql_exclude_condition('c');
+        $botFilterNoAlias = bot_sql_exclude_condition();
 
         // 1) Custom banners from 9s_custom_banners
         $stmt = $pdo->query("
@@ -2204,7 +3264,7 @@ try {
                        COUNT(DISTINCT ip_hash) AS unique_ips,
                        MAX(clicked_at) AS last_click
                 FROM jb_promo_clicks
-                WHERE $botFilter AND product_id IS NOT NULL AND product_id != ''
+                WHERE $botFilterNoAlias AND product_id IS NOT NULL AND product_id != ''
                 GROUP BY product_id
             ");
             foreach ($aggStmt->fetchAll() as $aggRow) {
@@ -2259,14 +3319,14 @@ try {
                 SELECT COUNT(*) AS total_clicks,
                        COUNT(DISTINCT ip_hash) AS unique_ips
                 FROM jb_promo_clicks
-                WHERE $botFilter
+                WHERE $botFilterNoAlias
             ")->fetch();
             $stats['total_clicks'] = (int)($s['total_clicks'] ?? 0);
             $stats['total_unique_ips'] = (int)($s['unique_ips'] ?? 0);
             $top = $pdo->query("
                 SELECT product_id, COUNT(*) AS c
                 FROM jb_promo_clicks
-                WHERE $botFilter AND product_id IS NOT NULL AND product_id != ''
+                WHERE $botFilterNoAlias AND product_id IS NOT NULL AND product_id != ''
                 GROUP BY product_id ORDER BY c DESC LIMIT 1
             ")->fetch();
             if ($top) {
@@ -2299,7 +3359,7 @@ try {
             $offset = ($page - 1) * $per_page;
             if ($slug === '') { echo json_encode(['success' => false, 'message' => 'slug مفقود']); break; }
 
-            $botFilter = "(user_agent IS NULL OR user_agent NOT LIKE '%Mediapartners-Google%')";
+            $botFilter = bot_sql_exclude_condition();
             try {
                 $bStmt = $pdo->prepare("SELECT id FROM 9s_custom_banners WHERE slug = ? LIMIT 1");
                 $bStmt->execute([$slug]);
@@ -2417,7 +3477,7 @@ try {
             $per_page = max(1, min(50, (int) ($_GET['per_page'] ?? 20)));
             $offset = ($page - 1) * $per_page;
 
-            $total = (int) $pdo->query("SELECT COUNT(*) FROM news_comments")->fetchColumn();
+            $total = (int) $pdo->query("SELECT COUNT(*) FROM news_comments WHERE deleted_at IS NULL")->fetchColumn();
             $total_pages = max(1, (int) ceil($total / $per_page));
 
             $stmt = $pdo->prepare("
@@ -2694,7 +3754,7 @@ try {
             $per_page = max(1, min(50, (int) ($_GET['per_page'] ?? 20)));
             $offset = ($page - 1) * $per_page;
 
-            $total = (int) $pdo->query("SELECT COUNT(*) FROM short_links")->fetchColumn();
+            $total = (int) $pdo->query("SELECT COUNT(*) FROM short_links WHERE deleted_at IS NULL")->fetchColumn();
             $total_pages = max(1, (int) ceil($total / $per_page));
 
             $stmt = $pdo->prepare("

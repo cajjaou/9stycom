@@ -5,6 +5,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/errors.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 
 $currentCreated = $_GET['current_created'] ?? '';
 
@@ -14,12 +15,13 @@ if (empty($currentCreated)) {
 }
 
 $pdo = get_db();
+bot_guard_enforce($pdo, ['json' => true]);
 
 // 1) Fetch the next chronological older post
 try {
     $stmt = $pdo->prepare("
         SELECT p.id, p.slug, p.title, p.excerpt, p.content, p.image,
-               p.short_code, p.category_id, p.views, p.created_at, c.name AS category_name,
+               p.short_code, p.category_id, p.views, p.created_at, p.post_type, c.name AS category_name,
                c.slug AS category_slug
         FROM news_posts p
         LEFT JOIN news_categories c ON c.id = p.category_id
@@ -34,7 +36,7 @@ try {
     if (!$article) {
         $stmt = $pdo->prepare("
             SELECT p.id, p.slug, p.title, p.excerpt, p.content, p.image,
-                   p.short_code, p.category_id, p.views, p.created_at, c.name AS category_name,
+                   p.short_code, p.category_id, p.views, p.created_at, p.post_type, c.name AS category_name,
                    c.slug AS category_slug
             FROM news_posts p
             LEFT JOIN news_categories c ON c.id = p.category_id
@@ -56,11 +58,21 @@ if (!$article) {
     exit;
 }
 
-// 2) Increment views (+1 view)
-try {
-    $pdo->prepare("UPDATE news_posts SET views = views + 1 WHERE id = ?")->execute([$article['id']]);
-} catch (PDOException $e) {
-    error_log('Post API increment view count failed: ' . $e->getMessage());
+// 2) Increment views & log visit (+1 view for humans only)
+if (bot_guard_is_human()) {
+    try {
+        $pdo->prepare("UPDATE news_posts SET views = views + 1 WHERE id = ?")->execute([$article['id']]);
+    } catch (PDOException $e) {
+        error_log('Post API increment view count failed: ' . $e->getMessage());
+    }
+    $isShortPost = (($article['post_type'] ?? 'article') === 'post');
+    bot_guard_track_visit($pdo, [
+        'page_type'   => $isShortPost ? 'short_post' : 'article',
+        'post_id'     => $article['id'],
+        'short_code'  => $article['short_code'] ?? null,
+        'category_id' => $article['category_id'] ?? null,
+        'page_url'    => '/' . $article['slug'],
+    ]);
 }
 
 // 3) Parse paragraphs & choose ad banner spots

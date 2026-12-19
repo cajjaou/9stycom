@@ -1,7 +1,9 @@
 <?php
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 try {
     $pdo = get_db();
+    bot_guard_enforce($pdo);
 } catch (Exception $e) {
     header("HTTP/1.1 500 Internal Server Error");
     exit("Database connection failed.");

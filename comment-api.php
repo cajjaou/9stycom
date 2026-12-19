@@ -23,7 +23,10 @@ set_exception_handler(function(Throwable $e) {
 
 require_once __DIR__ . '/errors.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 require_once __DIR__ . '/email-helper.php';
+
+bot_guard_enforce(get_db(), ['json' => true]);
 
 // Handle load more comments (AJAX pagination: 10 comments per batch)
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['action']) && $_GET['action'] === 'load_more') {

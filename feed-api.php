@@ -5,12 +5,14 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/errors.php';
 require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 
 $offset    = isset($_GET['offset']) ? (int)$_GET['offset'] : 24;
 $limit     = isset($_GET['limit']) ? (int)$_GET['limit'] : 6;
 $slotStart = isset($_GET['slot_start']) ? (int)$_GET['slot_start'] : 5;
 
 $pdo = get_db();
+bot_guard_enforce($pdo, ['json' => true]);
 
 // Fetch posts
 try {

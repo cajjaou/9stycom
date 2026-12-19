@@ -260,6 +260,10 @@ foreach ([
         }
     } catch (PDOException $ex) {}
 }
+    if (file_exists(__DIR__ . '/../bot-guard.php')) {
+        require_once __DIR__ . '/../bot-guard.php';
+        bot_guard_ensure_schema($pdo);
+    }
     return $pdo;
 
 }

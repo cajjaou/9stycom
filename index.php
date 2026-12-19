@@ -15,13 +15,19 @@
  * l blasa.
  */
 require __DIR__ . '/db.php';
+require_once __DIR__ . '/bot-guard.php';
 $pdo = get_db();
+bot_guard_enforce($pdo);
 
 $slug = trim($_GET['slug'] ?? '', '/');
 $page = max(1, (int)($_GET['page'] ?? 1));
 
 // --- Homepage ---
 if ($slug === '') {
+    bot_guard_track_visit($pdo, [
+        'page_type' => 'home',
+        'page_url'  => '/',
+    ]);
     require __DIR__ . '/templates/home.php';
     exit;
 }
@@ -29,7 +35,7 @@ if ($slug === '') {
 // --- 1) Slug dyal POST? ---
 $stmt = $pdo->prepare("
     SELECT p.id, p.slug, p.title, p.excerpt, p.content, p.image,
-           p.short_code, p.category_id, p.views, p.created_at, c.name AS category_name,
+           p.short_code, p.category_id, p.views, p.created_at, p.post_type, c.name AS category_name,
            c.slug AS category_slug
     FROM news_posts p
     LEFT JOIN news_categories c ON c.id = p.category_id
@@ -40,6 +46,14 @@ $stmt->execute([$slug]);
 $article = $stmt->fetch();
 
 if ($article) {
+    $isShortPost = (($article['post_type'] ?? 'article') === 'post');
+    bot_guard_track_visit($pdo, [
+        'page_type'   => $isShortPost ? 'short_post' : 'article',
+        'post_id'     => $article['id'],
+        'short_code'  => $article['short_code'] ?? null,
+        'category_id' => $article['category_id'] ?? null,
+        'page_url'    => '/' . $article['slug'],
+    ]);
     require __DIR__ . '/templates/post.php';
     exit;
 }
@@ -50,6 +64,11 @@ $stmt->execute([$slug]);
 $category = $stmt->fetch();
 
 if ($category) {
+    bot_guard_track_visit($pdo, [
+        'page_type'   => 'category',
+        'category_id' => $category['id'],
+        'page_url'    => '/' . $category['slug'] . ($page > 1 ? '/page/' . $page : ''),
+    ]);
     require __DIR__ . '/templates/category.php';
     exit;
 }

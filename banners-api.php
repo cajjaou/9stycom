@@ -6,6 +6,8 @@
  * l banners matbtach l page mn البداية.
  */
 require __DIR__ . '/janabio-products.php';
+require_once __DIR__ . '/bot-guard.php';
+bot_guard_enforce(get_db(), ['json' => true]);
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: public, max-age=300'); // browser cache 5 min

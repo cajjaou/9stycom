@@ -220,6 +220,10 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
               <span class="nav-icon"><i data-lucide="line-chart"></i></span>
               <span>التحليلات والإحصائيات</span>
             </a>
+            <a class="nav-item" id="menu-bots" onclick="loadSection('bots')">
+              <span class="nav-icon"><i data-lucide="shield-alert"></i></span>
+              <span>حماية البوتات (Firewall)</span>
+            </a>
             <a class="nav-item" id="menu-posts" onclick="loadSection('posts')">
               <span class="nav-icon"><i data-lucide="newspaper"></i></span>
               <span>الأخبار والمقالات</span>

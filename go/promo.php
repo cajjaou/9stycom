@@ -13,7 +13,11 @@
  * ip hash), 2) ydir redirect (302) l URL l7a9i9i dyal produit b UTM.
  */
 require __DIR__ . '/../db.php';
+require __DIR__ . '/../bot-guard.php';
 require __DIR__ . '/../janabio-products.php';
+
+$pdo = get_db();
+$guard = bot_guard_enforce($pdo);
 
 // --- Decryption/Decoding logic ---
 $hash = $_GET['hash'] ?? '';
@@ -108,19 +112,28 @@ $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
 $ip = trim(explode(',', $ip)[0]);
 $ipHash = hash('sha256', $ip . 'jb_promo_salt_9sty'); // bdel salt b chi 7aja khassa bik
 
-// --- 3) Ssajel click f database ---
-try {
-    $pdo = get_db();
-    $stmt = $pdo->prepare("
-        INSERT INTO jb_promo_clicks
-            (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    ");
-    $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
-} catch (Exception $e) {
-    // Ila l insert fcha, matw9afch l zaer - khaleh ymchi l produit b7al ma khass,
-    // ghir sjjel l error f log dyal PHP
-    error_log('jb_promo_clicks insert failed: ' . $e->getMessage());
+// --- 3) Ssajel click f database (only for real human visitors, bots filtered out) ---
+if (!empty($guard['is_human'])) {
+    try {
+        $stmt = $pdo->prepare("
+            INSERT INTO jb_promo_clicks
+                (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer, is_bot, bot_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
+        ");
+        $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
+    } catch (Exception $e) {
+        // Fallback if is_bot column isn't added yet
+        try {
+            $stmt = $pdo->prepare("
+                INSERT INTO jb_promo_clicks
+                    (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+            ");
+            $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
+        } catch (Exception $e2) {
+            error_log('jb_promo_clicks insert failed: ' . $e2->getMessage());
+        }
+    }
 }
 
 // --- 4) Redirect l URL l7a9i9i dyal produit, b UTM tracking ---

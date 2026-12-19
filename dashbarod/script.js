@@ -132,21 +132,22 @@ function fetchCategoriesData() {
 
 // ---------- Router ----------
 var SECTION_META = {
-  overview: { title: 'لوحة القيادة', subtitle: 'نظرة سريعة على أداء الموقع' },
-  analytics: { title: 'التحليلات المتقدمة', subtitle: 'إحصائيات تفصيلية ومؤشرات الأداء' },
+  overview: { title: 'لوحة القيادة', subtitle: 'ملخص اليوم، الزوار الحقيقيون، البوتات، والمحتوى' },
+  analytics: { title: 'التحليلات والإحصائيات', subtitle: 'زوار كل يوم، زيارات المقالات والشورتس والبنرات (مفلترة من البوتات)' },
+  bots: { title: 'حماية البوتات (Firewall)', subtitle: 'مراقبة البوتات التي دخلت للموقع ومنع البوتات الخبيثة تلقائياً' },
   posts: { title: 'إدارة الأخبار والمقالات', subtitle: 'إضافة وتعديل وحذف المقالات' },
   shortposts: { title: 'المنشورات القصيرة (Short Posts)', subtitle: 'إدارة المنشورات السريعة، الصور، والروابط برمز كود' },
   categories: { title: 'الأقسام', subtitle: 'تنظيم تصنيفات الموقع' },
   adsense: { title: 'إعلانات أدسنس', subtitle: 'إدارة مساحات Google AdSense' },
   banners: { title: 'البنرات المخصصة', subtitle: 'إدارة الإعلانات المخصصة' },
   comments: { title: 'التعليقات', subtitle: 'مراجعة تعليقات القراء' },
+  subscribers: { title: 'المشتركون والبريد', subtitle: 'إدارة مشتركي النشرة البريدية وحالة الإرسال' },
   users: { title: 'المستخدمون', subtitle: 'صلاحيات الوصول للوحة' },
   shortlinks: { title: 'الروابط المختصرة', subtitle: 'إدارة الروابط المخصصة' },
   shares: { title: 'تتبع المشاركات (SI)', subtitle: 'عدد المشاركات والزيارات القادمة عبر كل رمز مشاركة' },
   apilogs: { title: 'سجل عمليات API', subtitle: 'مراقبة وتدقيق جميع طلبات التكامل الخارجي (n8n / REST)' },
   settings: { title: 'إعدادات التتبع', subtitle: 'Analytics, Pixel & SEO' },
   trash: { title: 'سلة المهملات', subtitle: 'العناصر المحذوفة — استعادتها أو حذفها نهائياً' }
-
 };
 
 function loadSection(name) {
@@ -171,6 +172,7 @@ function loadSection(name) {
   switch (name) {
     case 'overview': renderOverview(area); break;
     case 'analytics': renderAnalytics(area); break;
+    case 'bots': renderBotsFirewallSection(area); break;
     case 'posts': renderPosts(area); break;
     case 'shortposts': renderShortPosts(area); break;
     case 'categories': renderCategories(area); break;
@@ -367,63 +369,148 @@ function renderShares(container, page = 1) {
 
 // ---------- Overview ----------
 function renderOverview(container) {
-  fetch('api.php?action=get_stats')
+  fetch('api.php?action=get_stats', { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
       if (!data.success) { container.innerHTML = `<div class="error-msg">${escapeHTML(data.message)}</div>`; return; }
-      var s = data.stats;
+      var s = data.stats || {};
+      var t = data.today || { visitors: 0, visits: 0, article_visits: 0, short_visits: 0, banner_clicks: 0, good_bots: 0, blocked_bots: 0 };
+
+      var topPostsHtml = (data.top_posts || []).map(p => `
+        <div class="overview-list-item">
+          <div style="min-width:0; flex:1;">
+            <a href="javascript:void(0)" onclick="urlEditPost(${p.id})" class="overview-list-title" style="display:block;">${escapeHTML(p.title)}</a>
+            <div class="overview-list-meta">التراكمي: ${Number(p.views || 0).toLocaleString('en')} مشاهدة</div>
+          </div>
+          <span class="overview-metric-pill">${Number(p.visits_7d || 0).toLocaleString('en')} زيارة (7 أيام)</span>
+        </div>`).join('') || '<div class="empty-state" style="padding:20px;"><p>لا توجد بيانات بعد</p></div>';
+
+      var topShortsHtml = (data.top_shorts || []).map(p => `
+        <div class="overview-list-item">
+          <div style="min-width:0; flex:1;">
+            <a href="javascript:void(0)" onclick="urlEditShortPost(${p.id})" class="overview-list-title" style="display:block;">${escapeHTML(p.title || p.slug)}</a>
+            <div class="overview-list-meta"><code>/${escapeHTML(p.slug || '')}</code> • التراكمي: ${Number(p.views || 0).toLocaleString('en')}</div>
+          </div>
+          <span class="overview-metric-pill">${Number(p.visits_7d || 0).toLocaleString('en')} زيارة</span>
+        </div>`).join('') || '<div class="empty-state" style="padding:20px;"><p>لا توجد منشورات قصيرة بعد</p></div>';
+
+      var topBannersHtml = (data.top_banners || []).map(b => `
+        <div class="overview-list-item">
+          <div style="min-width:0; flex:1;">
+            <div class="overview-list-title">${escapeHTML(b.name)}</div>
+            <div class="overview-list-meta">المعرف: <code>${escapeHTML(b.id)}</code></div>
+          </div>
+          <span class="overview-metric-pill">${Number(b.clicks_7d || 0).toLocaleString('en')} نقرة</span>
+        </div>`).join('') || '<div class="empty-state" style="padding:20px;"><p>لا توجد نقرات بنرات بعد</p></div>';
+
+      var recentBotsHtml = (data.recent_bots || []).map(b => {
+        var isBlocked = b.action_taken === 'blocked';
+        var badgeCls = isBlocked ? 'badge-bot-malicious' : 'badge-bot-good';
+        var statusTxt = isBlocked ? 'محظور 403' : 'مسموح';
+        return `
+          <div class="overview-list-item">
+            <div style="min-width:0; flex:1;">
+              <div class="overview-list-title">${escapeHTML(b.bot_name)} <span class="badge ${badgeCls}" style="margin-right:6px;">${statusTxt}</span></div>
+              <div class="overview-list-meta" style="direction:ltr; text-align:right;">${escapeHTML(b.ip_address)} • ${escapeHTML((b.request_uri || '/').slice(0, 45))}</div>
+            </div>
+            <span style="font-size:11px; color:var(--text-muted); white-space:nowrap;">${escapeHTML((b.created_at || '').substring(11, 16))}</span>
+          </div>`;
+      }).join('') || '<div class="empty-state" style="padding:20px;"><p>لم يتم رصد بوتات بعد</p></div>';
+
       container.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+              <div class="bot-filter-banner">
+                <i data-lucide="shield-check" style="width:15px;height:15px;"></i>
+                نظام تصفية وحظر البوتات مفعّل — الإحصائيات أدناه للزوار الحقيقيين فقط
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn" onclick="loadSection('analytics')"><i data-lucide="line-chart"></i> التحليلات الكاملة</button>
+                <button class="btn btn-secondary" onclick="loadSection('bots')"><i data-lucide="shield-alert"></i> حماية البوتات</button>
+              </div>
+            </div>
+
             <div class="stats-grid">
+              <div class="stat-card">
+                <div class="stat-icon" style="background:#dbeafe; color:#2563eb;"><i data-lucide="users"></i></div>
+                <div class="stat-info">
+                  <span class="stat-label">زوار اليوم (حقيقيون)</span>
+                  <span class="stat-value">${Number(t.visitors || 0).toLocaleString('en')}</span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">${Number(t.visits || 0).toLocaleString('en')} مشاهدة صفحة اليوم</small>
+                </div>
+              </div>
               <div class="stat-card">
                 <div class="stat-icon" style="background:#fffbeb; color:#d97706;"><i data-lucide="newspaper"></i></div>
                 <div class="stat-info">
-                  <span class="stat-label">إجمالي الأخبار</span>
-                  <span class="stat-value">${s.posts.toLocaleString('en')}</span>
+                  <span class="stat-label">المقالات (Posts)</span>
+                  <span class="stat-value">${Number(t.article_visits || 0).toLocaleString('en')} <small style="font-size:12px;font-weight:600;color:var(--text-muted);">اليوم</small></span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">الإجمالي: ${Number(s.posts || 0).toLocaleString('en')} مقال (${Number(s.views || 0).toLocaleString('en')} مشاهدة)</small>
                 </div>
               </div>
               <div class="stat-card">
-                <div class="stat-icon" style="background:#eef2ff; color:#4f46e5;"><i data-lucide="eye"></i></div>
+                <div class="stat-icon" style="background:#ede9fe; color:#7c3aed;"><i data-lucide="zap"></i></div>
                 <div class="stat-info">
-                  <span class="stat-label">المشاهدات</span>
-                  <span class="stat-value">${s.views.toLocaleString('en')}</span>
+                  <span class="stat-label">الشورتس والروابط (Shorts)</span>
+                  <span class="stat-value">${Number(t.short_visits || 0).toLocaleString('en')} <small style="font-size:12px;font-weight:600;color:var(--text-muted);">اليوم</small></span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">${Number(s.shorts || 0)} منشور قصير | ${Number(s.short_links || 0)} رابط مختصر</small>
                 </div>
               </div>
               <div class="stat-card">
-                <div class="stat-icon" style="background:#ecfdf5; color:#059669;"><i data-lucide="folder-tree"></i></div>
+                <div class="stat-icon" style="background:#ecfdf5; color:#059669;"><i data-lucide="mouse-pointer-click"></i></div>
                 <div class="stat-info">
-                  <span class="stat-label">الأقسام</span>
-                  <span class="stat-value">${s.categories.toLocaleString('en')}</span>
+                  <span class="stat-label">نقرات البنرات اليوم</span>
+                  <span class="stat-value">${Number(t.banner_clicks || 0).toLocaleString('en')}</span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">البنرات النشطة: ${Number(s.banners || 0)}</small>
+                </div>
+              </div>
+              <div class="stat-card">
+                <div class="stat-icon" style="background:#fee2e2; color:#dc2626;"><i data-lucide="shield-ban"></i></div>
+                <div class="stat-info">
+                  <span class="stat-label">بوتات خبيثة مُنعت اليوم</span>
+                  <span class="stat-value" style="color:#dc2626;">${Number(t.blocked_bots || 0).toLocaleString('en')}</span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">بوتات موثوقة مسموحة اليوم: ${Number(t.good_bots || 0).toLocaleString('en')}</small>
                 </div>
               </div>
               <div class="stat-card">
                 <div class="stat-icon" style="background:#fff1f2; color:#e11d48;"><i data-lucide="message-circle"></i></div>
                 <div class="stat-info">
-                  <span class="stat-label">التعليقات</span>
-                  <span class="stat-value">${s.comments.toLocaleString('en')}</span>
+                  <span class="stat-label">الأقسام والتعليقات</span>
+                  <span class="stat-value">${Number(s.comments || 0).toLocaleString('en')} <small style="font-size:12px;font-weight:600;color:var(--text-muted);">تعليق</small></span>
+                  <small style="color:var(--text-muted); font-size:11.5px;">الأقسام: ${Number(s.categories || 0)}</small>
                 </div>
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-header">
-                <h2>مرحباً بك 👋</h2>
+            <div class="overview-panels-grid">
+              <div class="card">
+                <div class="card-header">
+                  <h2><i data-lucide="newspaper"></i> أكثر المقالات زيارة (7 أيام)</h2>
+                  <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px;" onclick="analyticsState.tableTab='posts'; loadSection('analytics');">التفاصيل</button>
+                </div>
+                <div class="overview-list">${topPostsHtml}</div>
               </div>
-              <p style="color:var(--text-muted); font-size:14px; margin-bottom:20px; line-height:1.7;">
-                يمكنك من هنا إدارة كل جوانب الموقع: المقالات، الأقسام، الإعلانات، البنرات، التعليقات والمستخدمين.
-              </p>
-              <div style="display:flex; gap:12px; flex-wrap:wrap;">
-                <button class="btn" onclick="loadSection('analytics')">
-                  <i data-lucide="line-chart"></i> التحليلات المتقدمة
-                </button>
-                <button class="btn btn-secondary" onclick="loadSection('posts')">
-                  <i data-lucide="newspaper"></i> إدارة الأخبار
-                </button>
-                <button class="btn btn-secondary" onclick="loadSection('banners')">
-                  <i data-lucide="image"></i> البنرات الإعلانية
-                </button>
-                <button class="btn btn-secondary" onclick="loadSection('settings')">
-                  <i data-lucide="settings"></i> إعدادات التتبع
-                </button>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2><i data-lucide="zap"></i> أكثر الشورتس زيارة (7 أيام)</h2>
+                  <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px;" onclick="analyticsState.tableTab='shorts'; loadSection('analytics');">التفاصيل</button>
+                </div>
+                <div class="overview-list">${topShortsHtml}</div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2><i data-lucide="image"></i> أكثر البنرات نقراً (7 أيام)</h2>
+                  <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px;" onclick="analyticsState.tableTab='banners'; loadSection('analytics');">التفاصيل</button>
+                </div>
+                <div class="overview-list">${topBannersHtml}</div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h2><i data-lucide="bot"></i> آخر البوتات المرصودة</h2>
+                  <button class="btn btn-secondary" style="padding:5px 12px;font-size:12px;" onclick="loadSection('bots');">إدارة الحماية</button>
+                </div>
+                <div class="overview-list">${recentBotsHtml}</div>
               </div>
             </div>
           `;
@@ -441,18 +528,24 @@ var analyticsState = {
   customStart: '',
   customEnd: '',
   customOpen: false,
-  tableTab: 'posts', // 'posts' | 'ads' | 'visits' | 'categories'
+  tableTab: 'daily', // 'daily' | 'posts' | 'shorts' | 'banners' | 'bots' | 'visits' | 'categories'
   postsPage: 1,
   postsSearch: '',
-  postsSort: 'views',
+  postsSort: 'period_visits',
   postsOrder: 'DESC',
   filterTableByRange: false,
+  shortsSearch: '',
+  bannersSubTab: 'summary', // 'summary' | 'clicks'
   adsPage: 1,
   adsSearch: '',
   adsSourceFilter: '',
   visitsPage: 1,
   visitsSearch: '',
-  googleCrawlerPage: 1,
+  visitsTypeFilter: '',
+  botsSubTab: 'summary', // 'summary' | 'logs' | 'rules'
+  botsPage: 1,
+  botsSearch: '',
+  botsStatusFilter: '',
   rawTrends: null,
   rawDist: null,
   rawComp: null,
@@ -479,14 +572,11 @@ function getChartThemeColors() {
     gridColor: isDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(15, 23, 42, 0.06)',
     surfaceColor: isDark ? '#1e293b' : '#ffffff',
     brand: '#f59e0b',
-    brandLight: 'rgba(245, 158, 11, 0.15)',
     indigo: '#6366f1',
-    indigoLight: 'rgba(99, 102, 241, 0.15)',
     emerald: '#10b981',
-    emeraldLight: 'rgba(16, 185, 129, 0.15)',
     blue: '#3b82f6',
-    blueLight: 'rgba(59, 130, 246, 0.15)',
     rose: '#f43f5e',
+    purple: '#8b5cf6',
     muted: isDark ? '#475569' : '#cbd5e1'
   };
 }
@@ -506,8 +596,6 @@ function renderAnalytics(container) {
             <div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>
             <div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>
             <div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>
-            <div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>
-            <div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>
           </div>
         </div>
         <div id="analytics-charts-root"></div>
@@ -516,24 +604,47 @@ function renderAnalytics(container) {
   loadAnalyticsData();
 }
 
+function renderBotsFirewallSection(container) {
+  container.innerHTML = `
+    <div id="bots-standalone-toolbar"></div>
+    <div id="analytics-tab-content" class="analytics-table-card">
+      <div class="loader-shimmer" style="height:160px;"></div>
+    </div>
+  `;
+  renderBotsStandaloneToolbar();
+  loadAnalyticsBotsTab(1);
+}
+
+function renderBotsStandaloneToolbar() {
+  var tb = document.getElementById('bots-standalone-toolbar');
+  if (!tb) return;
+  var ranges = [
+    { id: 'today', label: 'اليوم' },
+    { id: 'yesterday', label: 'أمس' },
+    { id: 'last_7_days', label: 'آخر 7 أيام' },
+    { id: 'last_30_days', label: 'آخر 30 يوماً' }
+  ];
+  tb.innerHTML = `
+    <div class="analytics-toolbar">
+      <div class="analytics-toolbar-top">
+        <div class="filter-pills">
+          ${ranges.map(r => `<button class="filter-pill ${analyticsState.range === r.id ? 'active' : ''}" onclick="analyticsState.range='${r.id}'; renderBotsStandaloneToolbar(); loadAnalyticsBotsTab(1);">${r.label}</button>`).join('')}
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span class="bot-filter-banner"><i data-lucide="shield-check" style="width:14px;height:14px;"></i> الحظر التلقائي للبوتات الخبيثة (403)</span>
+          <button class="btn btn-secondary" style="padding:6px 12px;font-size:12.5px;" onclick="loadAnalyticsBotsTab(analyticsState.botsPage)"><i data-lucide="refresh-cw"></i> تحديث</button>
+        </div>
+      </div>
+    </div>`;
+  refreshIcons();
+}
+
 function installAnalyticsErrorDiagnostics() {
   if (window.__9styAnalyticsDiagnosticsInstalled) return;
   window.__9styAnalyticsDiagnosticsInstalled = true;
   window.addEventListener('error', function (event) {
     if (document.getElementById('analytics-toolbar-root')) {
-      console.error('[9sty Analytics] Uncaught browser error:', {
-        message: event.message,
-        file: event.filename,
-        line: event.lineno,
-        column: event.colno,
-        stack: event.error && event.error.stack
-      });
-    }
-  });
-  window.addEventListener('unhandledrejection', function (event) {
-    if (document.getElementById('analytics-toolbar-root')) {
-      var reason = event.reason;
-      console.error('[9sty Analytics] Unhandled promise rejection:', reason && reason.stack ? reason.stack : reason);
+      console.error('[9sty Analytics] Uncaught browser error:', event.message, event.filename, event.lineno);
     }
   });
 }
@@ -554,7 +665,6 @@ function setAnalyticsLoading(isLoading) {
   if (toolbar) toolbar.setAttribute('aria-busy', isLoading ? 'true' : 'false');
 }
 
-// Parse analytics responses with enough context to identify PHP, HTTP, and JSON failures.
 function fetchAnalyticsJson(action, signal) {
   var url = buildAnalyticsQuery(action);
   return fetch(url, { cache: 'no-store', signal: signal }).then(function (response) {
@@ -563,49 +673,30 @@ function fetchAnalyticsJson(action, signal) {
       try {
         data = JSON.parse(body);
       } catch (parseError) {
-        var preview = (body || '').replace(/\s+/g, ' ').slice(0, 500);
-        var error = new Error('Invalid JSON from ' + action + ' (HTTP ' + response.status + '): ' + (preview || '[empty response]'));
-        error.action = action;
-        error.status = response.status;
-        error.responseBody = body;
-        error.cause = parseError;
-        throw error;
+        throw new Error('Invalid JSON from ' + action + ' (HTTP ' + response.status + ')');
       }
       if (!response.ok) {
-        var httpError = new Error((data && data.message) || ('HTTP ' + response.status + ' from ' + action));
-        httpError.action = action;
-        httpError.status = response.status;
-        httpError.response = data;
-        throw httpError;
-      }
-      if (!data || typeof data !== 'object') {
-        var shapeError = new Error('Unexpected response shape from ' + action);
-        shapeError.action = action;
-        shapeError.response = data;
-        throw shapeError;
+        throw new Error((data && data.message) || ('HTTP ' + response.status + ' from ' + action));
       }
       return data;
     });
-  }).catch(function (error) {
-    if (!error.action) error.action = action;
-    throw error;
   });
 }
 
-// ═══════════════════════════════════════════════════════════════
-// 🐛 DEBUG — حيد هاد المتغير بعد ما تصلح كلشي (ولا خليه false)
-// In-memory cache for ultra-fast instant switching between date ranges
 var analyticsDataCache = {};
 
 function normalizeKpis(kpis) {
   kpis = kpis || {};
   var defaults = {
-    posts: { all_time: 0, published: 0, draft: 0, archived: 0, current: 0, previous: 0, change: { pct: 0, trend: 'neutral', label: '0%' } },
+    visitors: { unique_visitors: 0, prev_unique_visitors: 0, total_visits: 0, prev_total_visits: 0, today_visitors: 0, today_visits: 0, home_visits: 0, category_visits: 0, all_time_visits: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, visits_change: { pct: 0, trend: 'neutral', label: '0%' } },
+    posts: { all_time: 0, published: 0, draft: 0, archived: 0, current: 0, previous: 0, period_visits: 0, all_time_views: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, visits_change: { pct: 0, trend: 'neutral', label: '0%' } },
+    shorts: { short_posts_total: 0, short_posts_published: 0, short_posts_views: 0, short_posts_period_visits: 0, short_links_total: 0, short_links_period_clicks: 0, short_links_total_clicks: 0, total_period_visits: 0, prev_period_visits: 0, change: { pct: 0, trend: 'neutral', label: '0%' } },
     views: { all_time: 0, avg: 0, max: 0, period_visits: 0, prev_visits: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, has_tracking: false, total_visits: 0 },
     ads_clicks: { all_time: 0, current: 0, previous: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, top_source: '—' },
     comments: { all_time: 0, current: 0, previous: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, approved: 0, hidden: 0, replies: 0 },
     short_links: { all_time: 0, current: 0, previous: 0, change: { pct: 0, trend: 'neutral', label: '0%' }, total_clicks: 0 },
-    geo: { top_country: 'المغرب', countries_cnt: 0 },
+    bots: { total: 0, previous: 0, good: 0, blocked: 0, suspicious: 0, all_time_blocked: 0, active_rules: 0, change: { pct: 0, trend: 'neutral', label: '0%' } },
+    geo: { top_country: 'المغرب', top_country_visits: 0, countries_cnt: 0, top_source: 'direct', top_source_visits: 0 },
     users: { all_time: 0, admins: 0, editors: 0, current: 0, previous: 0, change: { pct: 0, trend: 'neutral', label: '0%' } },
     categories: { total: 0, active: 0 },
     monetization: { banners: 0, banners_total: 0, adsense: 0 }
@@ -614,6 +705,8 @@ function normalizeKpis(kpis) {
   Object.keys(defaults).forEach(function (k) {
     if (!kpis[k] || typeof kpis[k] !== 'object') {
       kpis[k] = Object.assign({}, defaults[k]);
+    } else {
+      kpis[k] = Object.assign({}, defaults[k], kpis[k]);
     }
     if (!kpis[k].change || typeof kpis[k].change !== 'object') {
       kpis[k].change = { pct: 0, trend: 'neutral', label: '0%' };
@@ -632,12 +725,12 @@ function loadAnalyticsData(forceRefresh) {
   var cacheKey = analyticsState.range + '_' + (analyticsState.customStart || '') + '_' + (analyticsState.customEnd || '');
   var cached = analyticsDataCache[cacheKey];
 
-  // If cached data exists and not forcing refresh, render instantly with 0ms delay
   if (cached && !forceRefresh) {
     renderAnalyticsToolbar(cached.overview.period);
     renderAnalyticsKPIs(cached.overview.kpis, cached.overview.sparklines, cached.overview.period);
     renderAnalyticsCharts(cached.trends, cached.dist, cached.comp);
     renderAnalyticsTables();
+    loadActiveAnalyticsTab();
     return;
   }
 
@@ -645,7 +738,6 @@ function loadAnalyticsData(forceRefresh) {
   setAnalyticsLoading(true);
   var tbRoot = document.getElementById('analytics-toolbar-root');
 
-  // Progressive parallel loading: Fetch overview first and render KPIs immediately
   Promise.all([
     fetchAnalyticsJson('analytics_overview', requestSignal),
     fetchAnalyticsJson('analytics_trends', requestSignal),
@@ -662,23 +754,11 @@ function loadAnalyticsData(forceRefresh) {
         return;
       }
 
-      // Normalize KPIs so no undefined property error can ever happen
       overviewData.kpis = normalizeKpis(overviewData.kpis);
-
       analyticsState.rawTrends = (trendsData && trendsData.success) ? trendsData : null;
       analyticsState.rawDist = (distData && distData.success) ? distData : null;
       analyticsState.rawComp = (compData && compData.success) ? compData : null;
 
-      if (analyticsState.rawComp && analyticsState.rawComp.comparison && overviewData.kpis.ads_clicks) {
-        analyticsState.rawComp.comparison.ad_clicks = {
-          current: Number(overviewData.kpis.ads_clicks.current || 0),
-          previous: Number(overviewData.kpis.ads_clicks.previous || 0),
-          diff: Number(overviewData.kpis.ads_clicks.current || 0) - Number(overviewData.kpis.ads_clicks.previous || 0),
-          change: overviewData.kpis.ads_clicks.change
-        };
-      }
-
-      // Cache the resolved data for instant response on future clicks
       analyticsDataCache[cacheKey] = {
         overview: overviewData,
         trends: analyticsState.rawTrends,
@@ -690,26 +770,27 @@ function loadAnalyticsData(forceRefresh) {
       renderAnalyticsKPIs(overviewData.kpis, overviewData.sparklines, overviewData.period);
       renderAnalyticsCharts(analyticsState.rawTrends, analyticsState.rawDist, analyticsState.rawComp);
       renderAnalyticsTables();
-
-      // Load active tab data cleanly
-      if (analyticsState.tableTab === 'ads') {
-        loadAnalyticsAdsTable(analyticsState.adsPage);
-      } else if (analyticsState.tableTab === 'visits') {
-        loadAnalyticsVisitsTable(analyticsState.visitsPage);
-      } else if (analyticsState.tableTab === 'categories') {
-        loadAnalyticsCategoriesTable();
-      } else {
-        loadAnalyticsTopPosts(analyticsState.postsPage);
-      }
+      loadActiveAnalyticsTab();
     })
     .catch(err => {
       if (requestId !== analyticsState.loadId || err.name === 'AbortError') return;
       analyticsState.loading = false;
       setAnalyticsLoading(false);
-      console.error('[9sty Analytics] Error loading data:', err);
-      var detail = err.message || 'حدث خطأ في الاتصال بالخادم';
-      if (tbRoot) tbRoot.innerHTML = `<div class="error-msg">تعذّر تحميل بيانات التحليلات: ${escapeHTML(detail)}</div>`;
+      if (tbRoot) tbRoot.innerHTML = `<div class="error-msg">تعذّر تحميل بيانات التحليلات: ${escapeHTML(err.message || '')}</div>`;
     });
+}
+
+function loadActiveAnalyticsTab() {
+  switch (analyticsState.tableTab) {
+    case 'daily': loadAnalyticsDailyTable(); break;
+    case 'posts': loadAnalyticsTopPosts(analyticsState.postsPage); break;
+    case 'shorts': loadAnalyticsShortsTab(); break;
+    case 'banners': loadAnalyticsBannersTab(); break;
+    case 'bots': loadAnalyticsBotsTab(analyticsState.botsPage); break;
+    case 'visits': loadAnalyticsVisitsTable(analyticsState.visitsPage); break;
+    case 'categories': loadAnalyticsCategoriesTable(); break;
+    default: loadAnalyticsDailyTable(); break;
+  }
 }
 
 // ---------- Toolbar & Date Filter ----------
@@ -743,9 +824,18 @@ function renderAnalyticsToolbar(period) {
         <div class="analytics-toolbar">
           <div class="analytics-toolbar-top">
             <div class="filter-pills">${pillsHtml}</div>
-            <div class="analytics-period-badge" title="النطاق المعتمد">
-              <i data-lucide="calendar"></i>
-              <span>${escapeHTML(period ? period.label : '')} (${period ? period.curr_start : ''} إلى ${period ? period.curr_end : ''})</span>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span class="bot-filter-banner" title="كل الإحصائيات مفلترة من الزواحف والبوتات">
+                <i data-lucide="shield-check" style="width:14px;height:14px;"></i>
+                مفلتر من البوتات
+              </span>
+              <div class="analytics-period-badge" title="النطاق المعتمد">
+                <i data-lucide="calendar"></i>
+                <span>${escapeHTML(period ? period.label : '')} (${period ? period.curr_start : ''} إلى ${period ? period.curr_end : ''})</span>
+              </div>
+              <button class="btn btn-secondary" style="padding:6px 12px; font-size:12.5px;" onclick="loadAnalyticsData(true)" title="تحديث البيانات">
+                <i data-lucide="refresh-cw"></i> تحديث
+              </button>
             </div>
           </div>
 
@@ -789,16 +879,8 @@ function setAnalyticsFilter(range) {
 function applyCustomDateFilter() {
   var s = document.getElementById('ana-start-date').value;
   var e = document.getElementById('ana-end-date').value;
-
-  if (!s || !e) {
-    showToast('يرجى تحديد تاريخ البداية والنهاية معاً', 'error');
-    return;
-  }
-  if (s > e) {
-    showToast('تاريخ البداية يجب أن يكون قبل أو يساوي تاريخ النهاية', 'error');
-    return;
-  }
-
+  if (!s || !e) { showToast('يرجى تحديد تاريخ البداية والنهاية معاً', 'error'); return; }
+  if (s > e) { showToast('تاريخ البداية يجب أن يكون قبل أو يساوي تاريخ النهاية', 'error'); return; }
   analyticsState.customStart = s;
   analyticsState.customEnd = e;
   analyticsState.range = 'custom';
@@ -826,134 +908,174 @@ function renderAnalyticsKPIs(kpis, sparklines, period) {
     return `<span class="kpi-badge ${trend}"><i data-lucide="${icon}"></i> ${escapeHTML(changeObj.label)}</span>`;
   }
 
-  var prevLabelText = period ? period.prev_label : 'الفترة السابقة';
-  var allPostsCount = kpis.posts ? (kpis.posts.all_time || 0) : 0;
-  var newPostsCount = kpis.posts ? (kpis.posts.current || 0) : 0;
-  var visitsCount = kpis.views ? (kpis.views.period_visits || 0) : 0;
-  var allViewsCount = kpis.views ? (kpis.views.all_time || 0) : 0;
-  var adsClicks = kpis.ads_clicks ? (kpis.ads_clicks.current || 0) : 0;
-  var adsAllClicks = kpis.ads_clicks ? (kpis.ads_clicks.all_time || 0) : 0;
-  var topAdSource = kpis.ads_clicks ? (kpis.ads_clicks.top_source || '—') : '—';
-  var topCountry = (kpis.geo && kpis.geo.top_country) ? kpis.geo.top_country : '—';
-  var topCountryVis = (kpis.geo && kpis.geo.top_country_visits) ? kpis.geo.top_country_visits : 0;
-  var countriesCnt = (kpis.geo && kpis.geo.countries_cnt) ? kpis.geo.countries_cnt : 0;
+  var vis = kpis.visitors || {};
+  var pst = kpis.posts || {};
+  var sht = kpis.shorts || {};
+  var ads = kpis.ads_clicks || {};
+  var cmt = kpis.comments || {};
+  var bot = kpis.bots || {};
+  var geo = kpis.geo || {};
+
+  var sourceNamesMap = {
+    direct: 'دخول مباشر (Direct)',
+    google: 'بحث جوجل (Google)',
+    facebook: 'فيسبوك (Facebook)',
+    whatsapp: 'واتساب (WhatsApp)',
+    telegram: 'تيليغرام (Telegram)',
+    instagram: 'إنستغرام (Instagram)',
+    twitter: 'إكس / تويتر',
+    tiktok: 'تيك توك'
+  };
+  var topSrcLabel = sourceNamesMap[geo.top_source] || geo.top_source || 'مباشر';
 
   root.innerHTML = `
         <div class="kpi-grid">
-          <!-- KPI 1: All Articles (Old & New) -->
+          <!-- 1. Unique Human Visitors -->
           <div class="kpi-card">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="newspaper"></i></div>
-                <span class="kpi-label">المقالات (قديمة وجديدة)</span>
+                <div class="kpi-icon" style="background:#dbeafe; color:#2563eb;"><i data-lucide="users"></i></div>
+                <span class="kpi-label">الزوار الحقيقيون (بشري)</span>
               </div>
-              ${renderBadge(kpis.posts ? kpis.posts.change : null)}
+              ${renderBadge(vis.change)}
             </div>
             <div class="kpi-body">
-              <div class="kpi-main-val">${allPostsCount.toLocaleString('en')}</div>
+              <div>
+                <div class="kpi-main-val">${Number(vis.unique_visitors || 0).toLocaleString('en')}</div>
+                <small style="color:var(--text-muted); font-size:12px;">${Number(vis.total_visits || 0).toLocaleString('en')} زيارة صفحة</small>
+              </div>
+              <canvas class="kpi-sparkline" id="sparkline-visitors" width="80" height="32"></canvas>
+            </div>
+            <div class="kpi-footer">
+              <span>اليوم: <strong>${Number(vis.today_visitors || 0).toLocaleString('en')}</strong> زائر</span>
+              <span>الرئيسية: <strong>${Number(vis.home_visits || 0).toLocaleString('en')}</strong></span>
+            </div>
+          </div>
+
+          <!-- 2. Articles / Posts Visits -->
+          <div class="kpi-card">
+            <div class="kpi-top">
+              <div class="kpi-title-wrap">
+                <div class="kpi-icon" style="background:#fef3c7; color:#d97706;"><i data-lucide="newspaper"></i></div>
+                <span class="kpi-label">زيارات المقالات (Posts)</span>
+              </div>
+              ${renderBadge(pst.visits_change)}
+            </div>
+            <div class="kpi-body">
+              <div>
+                <div class="kpi-main-val">${Number(pst.period_visits || 0).toLocaleString('en')}</div>
+                <small style="color:var(--text-muted); font-size:12px;">منشور: ${Number(pst.published || 0).toLocaleString('en')} مقال</small>
+              </div>
               <canvas class="kpi-sparkline" id="sparkline-posts" width="80" height="32"></canvas>
             </div>
             <div class="kpi-footer">
-              <span>الجديد بالفترة: <strong>${newPostsCount.toLocaleString('en')}</strong></span>
-              <span>المنشور: <strong>${kpis.posts.published || 0}</strong></span>
+              <span>مقالات جديدة: <strong>${Number(pst.current || 0).toLocaleString('en')}</strong></span>
+              <span>التراكمي: <strong>${Number(pst.all_time_views || 0).toLocaleString('en')}</strong></span>
             </div>
           </div>
 
-          <!-- KPI 2: Live Visits (news_tracking) -->
+          <!-- 3. Shorts (Short Posts + Short Links) -->
           <div class="kpi-card">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="eye"></i></div>
-                <span class="kpi-label">زيارات المقالات (تتبع حي)</span>
+                <div class="kpi-icon" style="background:#ede9fe; color:#7c3aed;"><i data-lucide="zap"></i></div>
+                <span class="kpi-label">زيارات الشورتس والروابط</span>
               </div>
-              ${renderBadge(kpis.views ? kpis.views.change : null)}
+              ${renderBadge(sht.change)}
             </div>
             <div class="kpi-body">
-              <div class="kpi-main-val">${visitsCount.toLocaleString('en')}</div>
-              <canvas class="kpi-sparkline" id="sparkline-visits" width="80" height="32"></canvas>
+              <div>
+                <div class="kpi-main-val">${Number(sht.total_period_visits || 0).toLocaleString('en')}</div>
+                <small style="color:var(--text-muted); font-size:12px;">منشورات قصيرة: ${Number(sht.short_posts_period_visits || 0)} | روابط: ${Number(sht.short_links_period_clicks || 0)}</small>
+              </div>
             </div>
             <div class="kpi-footer">
-              <span>مقارنة بـ <strong>${escapeHTML(prevLabelText)}: ${(kpis.views.prev_visits || 0).toLocaleString('en')}</strong></span>
-              <span>التراكمي: <strong>${allViewsCount.toLocaleString('en')}</strong></span>
+              <span>عدد الشورتس: <strong>${Number(sht.short_posts_total || 0)}</strong></span>
+              <span>الروابط المختصرة: <strong>${Number(sht.short_links_total || 0)}</strong></span>
             </div>
           </div>
 
-          <!-- KPI 3: Promotional Clicks (jb_promo_clicks) -->
+          <!-- 4. Banners Clicks -->
           <div class="kpi-card">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="mouse-pointer-click"></i></div>
-                <span class="kpi-label">نقرات الإعلانات والبنرات</span>
+                <div class="kpi-icon" style="background:#ecfdf5; color:#059669;"><i data-lucide="mouse-pointer-click"></i></div>
+                <span class="kpi-label">نقرات البنرات (Banners)</span>
               </div>
-              ${renderBadge(kpis.ads_clicks ? kpis.ads_clicks.change : null)}
+              ${renderBadge(ads.change)}
             </div>
             <div class="kpi-body">
-              <div class="kpi-main-val">${adsClicks.toLocaleString('en')}</div>
+              <div>
+                <div class="kpi-main-val">${Number(ads.current || 0).toLocaleString('en')}</div>
+                <small style="color:var(--text-muted); font-size:12px; display:block; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">الأكثر: ${escapeHTML(ads.top_source || '—')}</small>
+              </div>
               <canvas class="kpi-sparkline" id="sparkline-ads" width="80" height="32"></canvas>
             </div>
             <div class="kpi-footer">
-              <span>المصدر الأبرز: <strong>${escapeHTML(topAdSource)}</strong></span>
-              <span>إجمالي النقرات: <strong>${adsAllClicks.toLocaleString('en')}</strong></span>
+              <span>إجمالي النقرات: <strong>${Number(ads.all_time || 0).toLocaleString('en')}</strong></span>
+              <span>البنرات النشطة: <strong>${kpis.monetization.banners || 0}</strong></span>
             </div>
           </div>
 
-          <!-- KPI 4: Comments -->
+          <!-- 5. Bots Detected & Blocked -->
+          <div class="kpi-card" style="cursor:pointer;" onclick="switchAnalyticsTableTab('bots')">
+            <div class="kpi-top">
+              <div class="kpi-title-wrap">
+                <div class="kpi-icon" style="background:#fee2e2; color:#dc2626;"><i data-lucide="shield-alert"></i></div>
+                <span class="kpi-label">البوتات والحماية (Firewall)</span>
+              </div>
+              <span class="kpi-badge ${bot.blocked > 0 ? 'down' : 'neutral'}">${Number(bot.blocked || 0).toLocaleString('en')} محظور</span>
+            </div>
+            <div class="kpi-body">
+              <div>
+                <div class="kpi-main-val">${Number(bot.total || 0).toLocaleString('en')}</div>
+                <small style="color:var(--text-muted); font-size:12px;">موثوقة: <strong style="color:#2563eb;">${Number(bot.good || 0)}</strong> | خبيثة مُنعت: <strong style="color:#dc2626;">${Number(bot.blocked || 0)}</strong></small>
+              </div>
+              <canvas class="kpi-sparkline" id="sparkline-bots" width="80" height="32"></canvas>
+            </div>
+            <div class="kpi-footer">
+              <span>قواعد الحظر: <strong>${Number(bot.active_rules || 0)}</strong></span>
+              <span>كل المحظور: <strong>${Number(bot.all_time_blocked || 0).toLocaleString('en')}</strong></span>
+            </div>
+          </div>
+
+          <!-- 6. Comments -->
           <div class="kpi-card">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="messages-square"></i></div>
-                <span class="kpi-label">التعليقات والمشاركات</span>
+                <div class="kpi-icon" style="background:#fff1f2; color:#e11d48;"><i data-lucide="messages-square"></i></div>
+                <span class="kpi-label">التعليقات والتفاعل</span>
               </div>
-              ${renderBadge(kpis.comments ? kpis.comments.change : null)}
+              ${renderBadge(cmt.change)}
             </div>
             <div class="kpi-body">
-              <div class="kpi-main-val">${(kpis.comments.current || 0).toLocaleString('en')}</div>
+              <div class="kpi-main-val">${Number(cmt.current || 0).toLocaleString('en')}</div>
               <canvas class="kpi-sparkline" id="sparkline-comments" width="80" height="32"></canvas>
             </div>
             <div class="kpi-footer">
-              <span>معتمد: <strong>${kpis.comments.approved || 0}</strong> | ردود: <strong>${kpis.comments.replies || 0}</strong></span>
-              <span>التراكمي: <strong>${(kpis.comments.all_time || 0).toLocaleString('en')}</strong></span>
+              <span>معتمد: <strong>${cmt.approved || 0}</strong> | ردود: <strong>${cmt.replies || 0}</strong></span>
+              <span>التراكمي: <strong>${Number(cmt.all_time || 0).toLocaleString('en')}</strong></span>
             </div>
           </div>
 
-          <!-- KPI 5: Shortlink clicks from news_tracking -->
+          <!-- 7. Traffic Sources & Geo -->
           <div class="kpi-card">
             <div class="kpi-top">
               <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="link-2"></i></div>
-                <span class="kpi-label">نقرات الروابط المختصرة</span>
+                <div class="kpi-icon" style="background:#e0f2fe; color:#0284c7;"><i data-lucide="globe"></i></div>
+                <span class="kpi-label">المصدر والدولة الأبرز</span>
               </div>
-              ${renderBadge(kpis.short_links ? kpis.short_links.change : null)}
+              <span class="badge" style="background:var(--brand-50); color:var(--brand-600); border:1px solid var(--brand-100);">${Number(geo.countries_cnt || 0)} دولة</span>
             </div>
             <div class="kpi-body">
-              <div class="kpi-main-val">${(kpis.short_links.current || 0).toLocaleString('en')}</div>
-            </div>
-            <div class="kpi-footer">
-              <span>إجمالي الروابط: <strong>${kpis.short_links.all_time || 0}</strong></span>
-              <span>إجمالي نقرات الروابط: <strong>${(kpis.short_links.total_clicks || 0).toLocaleString('en')}</strong></span>
-            </div>
-          </div>
-
-          <!-- KPI 6: Global Audience & Countries -->
-          <div class="kpi-card">
-            <div class="kpi-top">
-              <div class="kpi-title-wrap">
-                <div class="kpi-icon" style="background:#d1ebf3; color:#1c3452;"><i data-lucide="globe"></i></div>
-                <span class="kpi-label">الانتشار الجغرافي للزوار</span>
-              </div>
-              <span class="badge" style="background:var(--brand-50); color:var(--brand-600); border:1px solid var(--brand-100);">
-                <i data-lucide="map-pin"></i> تتبع دولي
-              </span>
-            </div>
-            <div class="kpi-body">
-              <div class="kpi-main-val">${countriesCnt} <span style="font-size:14px; font-weight:600; color:var(--text-muted);">دولة</span></div>
-              <div style="font-size:12px; color:var(--text-muted); text-align:left;">
-                الأكثر زيارة: <strong>${escapeHTML(topCountry)}</strong>
+              <div>
+                <div style="font-size:18px; font-weight:800; color:var(--text);">${escapeHTML(topSrcLabel)}</div>
+                <small style="color:var(--text-muted); font-size:12px;">${Number(geo.top_source_visits || 0).toLocaleString('en')} زيارة من المصدر</small>
               </div>
             </div>
             <div class="kpi-footer">
-              <span>حجم الزيارات من ${escapeHTML(topCountry)}: <strong>${topCountryVis.toLocaleString('en')}</strong></span>
-              <span>الأقسام: <strong>${kpis.categories.active || 0} نشط</strong></span>
+              <span>أكثر دولة: <strong>${escapeHTML(geo.top_country || '—')}</strong></span>
+              <span>زياراتها: <strong>${Number(geo.top_country_visits || 0).toLocaleString('en')}</strong></span>
             </div>
           </div>
         </div>
@@ -962,11 +1084,11 @@ function renderAnalyticsKPIs(kpis, sparklines, period) {
 
   setTimeout(() => {
     if (sparklines) {
+      if (sparklines.visitors && sparklines.visitors.length > 1) {
+        drawSparkline(document.getElementById('sparkline-visitors'), sparklines.visitors, '#2563eb', 'rgba(37, 99, 235, 0.25)');
+      }
       if (sparklines.posts && sparklines.posts.length > 1) {
         drawSparkline(document.getElementById('sparkline-posts'), sparklines.posts, '#d97706', 'rgba(217, 119, 6, 0.25)');
-      }
-      if (sparklines.visits && sparklines.visits.length > 1) {
-        drawSparkline(document.getElementById('sparkline-visits'), sparklines.visits, '#2563eb', 'rgba(37, 99, 235, 0.25)');
       }
       var promoClickSparkline = analyticsState.rawTrends && analyticsState.rawTrends.ad_clicks;
       if (promoClickSparkline && promoClickSparkline.length > 1) {
@@ -974,6 +1096,9 @@ function renderAnalyticsKPIs(kpis, sparklines, period) {
       }
       if (sparklines.comments && sparklines.comments.length > 1) {
         drawSparkline(document.getElementById('sparkline-comments'), sparklines.comments, '#e11d48', 'rgba(225, 29, 72, 0.25)');
+      }
+      if (sparklines.bots_blocked && sparklines.bots_blocked.length > 1) {
+        drawSparkline(document.getElementById('sparkline-bots'), sparklines.bots_blocked, '#dc2626', 'rgba(220, 38, 38, 0.25)');
       }
     }
   }, 50);
@@ -1024,12 +1149,12 @@ function renderAnalyticsCharts(trends, dist, comp) {
 
   root.innerHTML = `
         <div class="charts-grid">
-          <!-- Chart 1: Activity Timeline (Visits, Ad clicks, Posts, Comments) -->
+          <!-- Chart 1: Daily Visitors & Content Visits -->
           <div class="chart-card full-width">
             <div class="chart-card-header">
               <div class="chart-title-wrap">
-                <h3><i data-lucide="trending-up"></i> تطور الزيارات ونقرات الإعلانات والمحتوى اليومي</h3>
-                <div class="chart-subtitle">تتبع زيارات المقالات ونقرات العروض وتفاعل النشر</div>
+                <h3><i data-lucide="trending-up"></i> الزوار اليوميون وزيارات المقالات والشورتس والبنرات (يوم بيوم)</h3>
+                <div class="chart-subtitle">يظهر عدد الزوار الحقيقيين يومياً مقارنة بالمقالات والشورتس ونقرات البنرات والبوتات المحظورة</div>
               </div>
             </div>
             <div class="chart-canvas-container tall">
@@ -1037,12 +1162,12 @@ function renderAnalyticsCharts(trends, dist, comp) {
             </div>
           </div>
 
-          <!-- Chart 2: Ads Sources Breakdown -->
+          <!-- Chart 2: Top Banners (Resolved Names) -->
           <div class="chart-card">
             <div class="chart-card-header">
               <div class="chart-title-wrap">
-                <h3><i data-lucide="mouse-pointer-click"></i> مصادر نقرات الإعلانات والبنرات</h3>
-                <div class="chart-subtitle">توزيع نقرات العروض بحسب المنتج</div>
+                <h3><i data-lucide="mouse-pointer-click"></i> أداء البنرات في هذه الفترة</h3>
+                <div class="chart-subtitle">أكثر البنرات والعروض حصداً للنقرات البشرية</div>
               </div>
             </div>
             <div class="chart-canvas-container">
@@ -1050,12 +1175,12 @@ function renderAnalyticsCharts(trends, dist, comp) {
             </div>
           </div>
 
-          <!-- Chart 3: Category Distribution -->
+          <!-- Chart 3: Content Type & Traffic Sources -->
           <div class="chart-card">
             <div class="chart-card-header">
               <div class="chart-title-wrap">
-                <h3><i data-lucide="pie-chart"></i> توزيع المقالات والمشاهدات حسب الأقسام</h3>
-                <div class="chart-subtitle">نسبة المحتوى والمشاهدات لكل قسم من أقسام الموقع</div>
+                <h3><i data-lucide="pie-chart"></i> توزيع الزيارات حسب نوع الصفحات</h3>
+                <div class="chart-subtitle">الرئيسية vs المقالات vs الشورتس vs الأقسام vs الروابط</div>
               </div>
             </div>
             <div class="chart-canvas-container">
@@ -1068,7 +1193,7 @@ function renderAnalyticsCharts(trends, dist, comp) {
             <div class="chart-card-header">
               <div class="chart-title-wrap">
                 <h3><i data-lucide="bar-chart-2"></i> مقارنة الأداء الشامل (الفترة الحالية مقابل السابقة)</h3>
-                <div class="chart-subtitle">مقارنة نمو الزيارات والنقرات والمقالات والتعليقات مع الفترة المكافئة</div>
+                <div class="chart-subtitle">مقارنة الزوار الحقيقيين، الشورتس، البنرات، المقالات، والبوتات المحظورة</div>
               </div>
             </div>
             <div class="chart-canvas-container">
@@ -1079,21 +1204,7 @@ function renderAnalyticsCharts(trends, dist, comp) {
       `;
   refreshIcons();
 
-  if (typeof Chart === 'undefined') {
-    ['chart-activity-trends', 'chart-ads-sources', 'chart-category-dist', 'chart-comparison'].forEach(id => {
-      var el = document.getElementById(id);
-      if (el && el.parentElement) {
-        el.parentElement.innerHTML = `
-              <div class="empty-state" style="padding:40px;">
-                <i data-lucide="alert-circle" style="color:var(--brand-600); width:36px; height:36px;"></i>
-                <p style="margin-top:10px; font-weight:600;">تعذّر تحميل مكتبة الرسوم البيانية (Chart.js)</p>
-                <span style="font-size:12px; color:var(--text-muted);">يرجى التأكد من الاتصال بالإنترنت لإظهار المخططات.</span>
-              </div>`;
-      }
-    });
-    refreshIcons();
-    return;
-  }
+  if (typeof Chart === 'undefined') return;
 
   initChartActivityTrends(trends);
   initChartAdsSources(dist);
@@ -1107,19 +1218,16 @@ function initChartActivityTrends(trends) {
 
   var colors = getChartThemeColors();
   var labels = (trends && trends.labels) ? trends.labels : [];
+  var uniqueVisitors = (trends && trends.unique_visitors) ? trends.unique_visitors : [];
   var visitsData = (trends && trends.visits) ? trends.visits : [];
+  var shortsData = (trends && trends.short_visits) ? trends.short_visits : [];
   var adsData = (trends && trends.ad_clicks) ? trends.ad_clicks : [];
-  var postsData = (trends && trends.posts) ? trends.posts : [];
-  var cmtsData = (trends && trends.comments) ? trends.comments : [];
+  var blockedBots = (trends && trends.blocked_bots) ? trends.blocked_bots : [];
 
   var ctx = canvas.getContext('2d');
-  var gradVisits = ctx.createLinearGradient(0, 0, 0, 300);
-  gradVisits.addColorStop(0, 'rgba(59, 130, 246, 0.35)');
-  gradVisits.addColorStop(1, 'rgba(59, 130, 246, 0.0)');
-
-  var gradAds = ctx.createLinearGradient(0, 0, 0, 300);
-  gradAds.addColorStop(0, 'rgba(16, 185, 129, 0.30)');
-  gradAds.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+  var gradVisitors = ctx.createLinearGradient(0, 0, 0, 300);
+  gradVisitors.addColorStop(0, 'rgba(37, 99, 235, 0.30)');
+  gradVisitors.addColorStop(1, 'rgba(37, 99, 235, 0.0)');
 
   if (analyticsChartInstances.activity) {
     analyticsChartInstances.activity.destroy();
@@ -1131,53 +1239,60 @@ function initChartActivityTrends(trends) {
       labels: labels,
       datasets: [
         {
-          label: 'زيارات المقالات (تتبع حي)',
+          label: 'الزوار الفريدون (حقيقيون)',
+          data: uniqueVisitors,
+          borderColor: '#2563eb',
+          backgroundColor: gradVisitors,
+          borderWidth: 2.8,
+          fill: true,
+          tension: 0.3,
+          pointRadius: 3.5,
+          pointBackgroundColor: '#2563eb',
+        },
+        {
+          label: 'إجمالي الزيارات البشرية',
           data: visitsData,
-          borderColor: '#3b82f6',
-          backgroundColor: gradVisits,
-          borderWidth: 2.5,
-          fill: true,
-          tension: 0.3,
-          pointRadius: 3,
-          pointHoverRadius: 6,
-          pointBackgroundColor: '#3b82f6',
-        },
-        {
-          label: 'نقرات الإعلانات والبنرات',
-          data: adsData,
-          borderColor: '#10b981',
-          backgroundColor: gradAds,
-          borderWidth: 2.2,
-          fill: true,
-          tension: 0.3,
-          pointRadius: 3,
-          pointHoverRadius: 6,
-          pointBackgroundColor: '#10b981',
-        },
-        {
-          label: 'المقالات المنشورة',
-          data: postsData,
           borderColor: '#f59e0b',
           backgroundColor: 'transparent',
-          borderWidth: 2,
+          borderWidth: 2.2,
           fill: false,
           tension: 0.3,
           pointRadius: 2.5,
-          pointHoverRadius: 5,
           pointBackgroundColor: '#f59e0b',
         },
         {
-          label: 'التعليقات',
-          data: cmtsData,
-          borderColor: '#f43f5e',
+          label: 'زيارات الشورتس',
+          data: shortsData,
+          borderColor: '#8b5cf6',
           backgroundColor: 'transparent',
           borderWidth: 2,
-          borderDash: [4, 4],
           fill: false,
           tension: 0.3,
           pointRadius: 2.5,
-          pointHoverRadius: 5,
-          pointBackgroundColor: '#f43f5e',
+          pointBackgroundColor: '#8b5cf6',
+        },
+        {
+          label: 'نقرات البنرات',
+          data: adsData,
+          borderColor: '#10b981',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          fill: false,
+          tension: 0.3,
+          pointRadius: 2.5,
+          pointBackgroundColor: '#10b981',
+        },
+        {
+          label: 'بوتات خبيثة محظورة',
+          data: blockedBots,
+          borderColor: '#ef4444',
+          backgroundColor: 'transparent',
+          borderWidth: 2,
+          borderDash: [5, 4],
+          fill: false,
+          tension: 0.3,
+          pointRadius: 2.5,
+          pointBackgroundColor: '#ef4444',
         }
       ]
     },
@@ -1190,37 +1305,13 @@ function initChartActivityTrends(trends) {
           position: 'top',
           align: 'end',
           rtl: true,
-          labels: {
-            color: colors.textColor,
-            font: { family: 'Cairo', size: 12, weight: 600 },
-            boxWidth: 12,
-            boxHeight: 12,
-            usePointStyle: true,
-          }
+          labels: { color: colors.textColor, font: { family: 'Cairo', size: 12, weight: 600 }, boxWidth: 12, boxHeight: 12, usePointStyle: true }
         },
-        tooltip: {
-          rtl: true,
-          titleFont: { family: 'Cairo', weight: 700 },
-          bodyFont: { family: 'Cairo' },
-          padding: 10,
-          boxPadding: 6,
-          cornerRadius: 8,
-        }
+        tooltip: { rtl: true, titleFont: { family: 'Cairo', weight: 700 }, bodyFont: { family: 'Cairo' }, padding: 10, cornerRadius: 8 }
       },
       scales: {
-        x: {
-          grid: { color: colors.gridColor, drawBorder: false },
-          ticks: { color: colors.textColor, font: { family: 'Outfit, Cairo', size: 11 } }
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: colors.gridColor, drawBorder: false },
-          ticks: {
-            color: colors.textColor,
-            font: { family: 'Outfit, Cairo', size: 11 },
-            precision: 0
-          }
-        }
+        x: { grid: { color: colors.gridColor, drawBorder: false }, ticks: { color: colors.textColor, font: { family: 'Outfit, Cairo', size: 11 } } },
+        y: { beginAtZero: true, grid: { color: colors.gridColor, drawBorder: false }, ticks: { color: colors.textColor, font: { family: 'Outfit, Cairo', size: 11 }, precision: 0 } }
       }
     }
   });
@@ -1234,7 +1325,7 @@ function initChartAdsSources(dist) {
   var sources = (dist && dist.ad_sources) ? dist.ad_sources : [];
 
   if (!sources || sources.length === 0) {
-    canvas.parentElement.innerHTML = '<div class="empty-state" style="padding:40px;"><i data-lucide="inbox"></i><p>لا توجد نقرات مسجلة للإعلانات في هذه الفترة</p></div>';
+    canvas.parentElement.innerHTML = '<div class="empty-state" style="padding:40px;"><i data-lucide="inbox"></i><p>لا توجد نقرات بنرات في هذه الفترة</p></div>';
     refreshIcons();
     return;
   }
@@ -1244,48 +1335,22 @@ function initChartAdsSources(dist) {
   var palette = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#64748b'];
 
   var ctx = canvas.getContext('2d');
-  if (analyticsChartInstances.adsSources) {
-    analyticsChartInstances.adsSources.destroy();
-  }
+  if (analyticsChartInstances.adsSources) analyticsChartInstances.adsSources.destroy();
 
   analyticsChartInstances.adsSources = new Chart(ctx, {
     type: 'doughnut',
     data: {
       labels: labels,
-      datasets: [{
-        data: dataVals,
-        backgroundColor: palette.slice(0, labels.length),
-        borderWidth: 2,
-        borderColor: colors.surfaceColor,
-        hoverOffset: 6
-      }]
+      datasets: [{ data: dataVals, backgroundColor: palette.slice(0, labels.length), borderWidth: 2, borderColor: colors.surfaceColor, hoverOffset: 6 }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: {
-          position: 'right',
-          rtl: true,
-          labels: {
-            color: colors.textColor,
-            font: { family: 'Cairo', size: 12 },
-            boxWidth: 12,
-            boxHeight: 12,
-            usePointStyle: true
-          }
-        },
-        tooltip: {
-          rtl: true,
-          callbacks: {
-            label: function (item) {
-              var val = item.raw || 0;
-              return ` ${val.toLocaleString('en')} نقرة`;
-            }
-          }
-        }
+        legend: { position: 'right', rtl: true, labels: { color: colors.textColor, font: { family: 'Cairo', size: 12 }, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
+        tooltip: { rtl: true, callbacks: { label: item => ` ${(item.raw || 0).toLocaleString('en')} نقرة` } }
       },
-      cutout: '65%'
+      cutout: '62%'
     }
   });
 }
@@ -1295,63 +1360,48 @@ function initChartCategoryDist(dist) {
   if (!canvas) return;
 
   var colors = getChartThemeColors();
-  var cats = (dist && dist.categories) ? dist.categories : [];
+  var pageTypes = (dist && dist.page_types) ? dist.page_types : [];
+  var labelMap = {
+    home: 'الصفحة الرئيسية',
+    article: 'المقالات (Posts)',
+    short_post: 'المنشورات القصيرة (Shorts)',
+    short_link: 'الروابط المختصرة',
+    category: 'صفحات الأقسام',
+    other: 'أخرى'
+  };
 
-  if (!cats || cats.length === 0) {
-    canvas.parentElement.innerHTML = '<div class="empty-state" style="padding:40px;"><i data-lucide="inbox"></i><p>لا توجد بيانات أقسام</p></div>';
-    refreshIcons();
-    return;
+  if (!pageTypes || pageTypes.length === 0) {
+    // Fallback to category distribution if site_visits has no rows yet
+    var cats = (dist && dist.categories) ? dist.categories : [];
+    if (!cats.length) {
+      canvas.parentElement.innerHTML = '<div class="empty-state" style="padding:40px;"><i data-lucide="inbox"></i><p>لا توجد زيارات مسجلة في هذه الفترة بعد</p></div>';
+      refreshIcons();
+      return;
+    }
+    pageTypes = cats.map(c => ({ page_type: c.name, visits: c.total_views || c.post_count }));
   }
 
-  var labels = cats.map(c => c.name);
-  var dataVals = cats.map(c => parseInt(c.post_count, 10));
-  var palette = ['#f59e0b', '#6366f1', '#10b981', '#f43f5e', '#06b6d4', '#8b5cf6', '#ec4899', '#64748b'];
+  var labels = pageTypes.map(p => labelMap[p.page_type] || p.page_type);
+  var dataVals = pageTypes.map(p => parseInt(p.visits, 10) || 0);
+  var palette = ['#2563eb', '#f59e0b', '#8b5cf6', '#10b981', '#06b6d4', '#64748b'];
 
   var ctx = canvas.getContext('2d');
-  if (analyticsChartInstances.categories) {
-    analyticsChartInstances.categories.destroy();
-  }
+  if (analyticsChartInstances.categories) analyticsChartInstances.categories.destroy();
 
   analyticsChartInstances.categories = new Chart(ctx, {
     type: 'doughnut',
     data: {
       labels: labels,
-      datasets: [{
-        data: dataVals,
-        backgroundColor: palette.slice(0, labels.length),
-        borderWidth: 2,
-        borderColor: colors.surfaceColor,
-        hoverOffset: 6
-      }]
+      datasets: [{ data: dataVals, backgroundColor: palette.slice(0, labels.length), borderWidth: 2, borderColor: colors.surfaceColor, hoverOffset: 6 }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: {
-          position: 'right',
-          rtl: true,
-          labels: {
-            color: colors.textColor,
-            font: { family: 'Cairo', size: 12 },
-            boxWidth: 12,
-            boxHeight: 12,
-            usePointStyle: true
-          }
-        },
-        tooltip: {
-          rtl: true,
-          callbacks: {
-            label: function (item) {
-              var cat = cats[item.dataIndex];
-              var val = item.raw || 0;
-              var views = cat ? parseInt(cat.total_views, 10) : 0;
-              return ` ${val} مقال (${views.toLocaleString('en')} مشاهدة)`;
-            }
-          }
-        }
+        legend: { position: 'right', rtl: true, labels: { color: colors.textColor, font: { family: 'Cairo', size: 12 }, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
+        tooltip: { rtl: true, callbacks: { label: item => ` ${(item.raw || 0).toLocaleString('en')} زيارة` } }
       },
-      cutout: '65%'
+      cutout: '62%'
     }
   });
 }
@@ -1365,11 +1415,13 @@ function initChartComparison(comp) {
   var periodLabels = (comp && comp.period) ? comp.period : { current: 'الحالية', previous: 'السابقة' };
 
   var metrics = [
-    { label: 'زيارات المقالات (تتبع حي)', key: 'visits' },
-    { label: 'نقرات الإعلانات والبنرات', key: 'ad_clicks' },
-    { label: 'المقالات المنشورة', key: 'posts' },
+    { label: 'الزوار الفريدون', key: 'visitors' },
+    { label: 'إجمالي الزيارات', key: 'visits' },
+    { label: 'الشورتس والروابط', key: 'shorts' },
+    { label: 'نقرات البنرات', key: 'ad_clicks' },
+    { label: 'المقالات الجديدة', key: 'posts' },
     { label: 'التعليقات', key: 'comments' },
-    { label: 'الروابط المختصرة', key: 'links' },
+    { label: 'بوتات محظورة', key: 'blocked_bots' },
   ];
 
   var labels = metrics.map(m => m.label);
@@ -1377,60 +1429,29 @@ function initChartComparison(comp) {
   var prevVals = metrics.map(m => cData[m.key] ? cData[m.key].previous : 0);
 
   var ctx = canvas.getContext('2d');
-  if (analyticsChartInstances.comparison) {
-    analyticsChartInstances.comparison.destroy();
-  }
+  if (analyticsChartInstances.comparison) analyticsChartInstances.comparison.destroy();
 
   analyticsChartInstances.comparison = new Chart(ctx, {
     type: 'bar',
     data: {
       labels: labels,
       datasets: [
-        {
-          label: periodLabels.current || 'الفترة الحالية',
-          data: currentVals,
-          backgroundColor: '#f59e0b',
-          borderRadius: 6,
-          barPercentage: 0.6,
-          categoryPercentage: 0.7
-        },
-        {
-          label: periodLabels.previous || 'الفترة السابقة',
-          data: prevVals,
-          backgroundColor: colors.muted,
-          borderRadius: 6,
-          barPercentage: 0.6,
-          categoryPercentage: 0.7
-        }
+        { label: periodLabels.current || 'الفترة الحالية', data: currentVals, backgroundColor: '#f59e0b', borderRadius: 6, barPercentage: 0.6, categoryPercentage: 0.7 },
+        { label: periodLabels.previous || 'الفترة السابقة', data: prevVals, backgroundColor: colors.muted, borderRadius: 6, barPercentage: 0.6, categoryPercentage: 0.7 }
       ]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       plugins: {
-        legend: {
-          position: 'top',
-          align: 'end',
-          rtl: true,
-          labels: {
-            color: colors.textColor,
-            font: { family: 'Cairo', size: 12 },
-            boxWidth: 12,
-            boxHeight: 12,
-            usePointStyle: true
-          }
-        },
+        legend: { position: 'top', align: 'end', rtl: true, labels: { color: colors.textColor, font: { family: 'Cairo', size: 12 }, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
         tooltip: {
           rtl: true,
           callbacks: {
-            afterBody: function (items) {
+            afterBody: items => {
               if (items.length > 0) {
-                var idx = items[0].dataIndex;
-                var mKey = metrics[idx].key;
-                var item = cData[mKey];
-                if (item && item.change) {
-                  return `التغير: ${item.change.label}`;
-                }
+                var item = cData[metrics[items[0].dataIndex].key];
+                if (item && item.change) return `التغير: ${item.change.label}`;
               }
               return '';
             }
@@ -1438,15 +1459,8 @@ function initChartComparison(comp) {
         }
       },
       scales: {
-        x: {
-          grid: { display: false },
-          ticks: { color: colors.textColor, font: { family: 'Cairo', size: 12 } }
-        },
-        y: {
-          beginAtZero: true,
-          grid: { color: colors.gridColor, drawBorder: false },
-          ticks: { color: colors.textColor, precision: 0 }
-        }
+        x: { grid: { display: false }, ticks: { color: colors.textColor, font: { family: 'Cairo', size: 12 } } },
+        y: { beginAtZero: true, grid: { color: colors.gridColor, drawBorder: false }, ticks: { color: colors.textColor, precision: 0 } }
       }
     }
   });
@@ -1466,143 +1480,161 @@ function renderAnalyticsTables() {
   var root = document.getElementById('analytics-tables-root');
   if (!root) return;
 
+  var tabs = [
+    { id: 'daily', icon: 'calendar-days', label: 'الزوار يوم بيوم' },
+    { id: 'posts', icon: 'newspaper', label: 'المقالات (Posts)' },
+    { id: 'shorts', icon: 'zap', label: 'الشورتس والروابط (Shorts)' },
+    { id: 'banners', icon: 'image', label: 'البنرات (Banners)' },
+    { id: 'bots', icon: 'shield-alert', label: 'البوتات والحماية' },
+    { id: 'visits', icon: 'footprints', label: 'سجل الزوار والمصادر' },
+    { id: 'categories', icon: 'folder-tree', label: 'الأقسام' }
+  ];
+
   root.innerHTML = `
         <div class="analytics-table-card">
           <div class="analytics-tabs">
-            <button class="analytics-tab-btn ${analyticsState.tableTab === 'posts' ? 'active' : ''}" onclick="switchAnalyticsTableTab('posts')">
-              <i data-lucide="newspaper"></i> المقالات (قديمة وجديدة)
-            </button>
-            <button class="analytics-tab-btn ${analyticsState.tableTab === 'ads' ? 'active' : ''}" onclick="switchAnalyticsTableTab('ads')">
-              <i data-lucide="mouse-pointer-click"></i> تتبع نقرات العروض (jb_promo_clicks)
-            </button>
-            <button class="analytics-tab-btn ${analyticsState.tableTab === 'visits' ? 'active' : ''}" onclick="switchAnalyticsTableTab('visits')">
-              <i data-lucide="footprints"></i> سجل زيارات المقالات (news_tracking)
-            </button>
-            <button class="analytics-tab-btn ${analyticsState.tableTab === 'categories' ? 'active' : ''}" onclick="switchAnalyticsTableTab('categories')">
-              <i data-lucide="folder-tree"></i> أداء وإحصائيات الأقسام
-            </button>
+            ${tabs.map(t => `
+              <button class="analytics-tab-btn ${analyticsState.tableTab === t.id ? 'active' : ''}" onclick="switchAnalyticsTableTab('${t.id}')">
+                <i data-lucide="${t.icon}"></i> ${t.label}
+              </button>`).join('')}
           </div>
-
           <div id="analytics-tab-content">
             <div class="loader-shimmer" style="height:140px;"></div>
           </div>
         </div>
-        <details id="analytics-google-crawler-panel" class="analytics-table-card" style="margin-top:18px;">
-          <summary style="padding:18px 20px; cursor:pointer; font-weight:700;">زيارات Google Mediapartners (Bot) — سجل مستقل</summary>
-          <p style="margin:0; padding:0 20px 14px; color:var(--text-muted); font-size:12.5px;">هاد السجل ما كيدخلش فإحصائيات نقرات الإعلانات ولا الروابط المختصرة.</p>
-          <div id="analytics-google-crawler-content" style="padding:0 20px 16px;">حلّ هاد القسم لتحميل السجل.</div>
-        </details>
       `;
   refreshIcons();
-  var crawlerPanel = document.getElementById('analytics-google-crawler-panel');
-  if (crawlerPanel) {
-    crawlerPanel.addEventListener('toggle', function () {
-      if (crawlerPanel.open && crawlerPanel.dataset.loaded !== 'true') {
-        crawlerPanel.dataset.loaded = 'true';
-        loadAnalyticsGoogleCrawler(analyticsState.googleCrawlerPage);
-      }
-    });
-  }
-}
-
-function loadAnalyticsGoogleCrawler(page = 1) {
-  analyticsState.googleCrawlerPage = page;
-  var root = document.getElementById('analytics-google-crawler-content');
-  if (!root) return;
-  fetch(`api.php?action=analytics_google_crawler&page=${page}`, { cache: 'no-store' })
-    .then(response => response.json())
-    .then(data => {
-      if (!data.success) throw new Error(data.message || 'تعذر تحميل سجل Google');
-      var rows = (data.visits || []).map(item => {
-        var pageName = item.page_url
-          ? `<span title="${escapeHTML(item.page_url)}" style="direction:ltr; display:inline-block; max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(item.page_url)}</span>`
-          : `<span style="color:var(--text-muted);">صفحة غير معرّفة</span>`;
-        return `<tr>
-          <td>#${escapeHTML(item.id)}</td>
-          <td>${pageName}<br><small>المنتج: ${escapeHTML(item.product_id || '—')} | المقال: ${escapeHTML(item.post_id || '—')}</small></td>
-          <td>${escapeHTML(item.device_type || '—')}</td>
-          <td style="direction:ltr; text-align:right;">${escapeHTML(item.referrer || '—')}</td>
-          <td><span class="tracking-time-badge">${escapeHTML(item.visited_at || '—')}</span></td>
-          <td>${escapeHTML(item.ip_hash || '—')}</td>
-          <td><details><summary style="cursor:pointer;">عرض</summary><small style="direction:ltr; display:block; max-width:360px; overflow-wrap:anywhere;">${escapeHTML(item.user_agent || '')}</small></details></td>
-        </tr>`;
-      }).join('');
-      root.innerHTML = `<div class="analytics-summary-bar" style="margin-top:0;">
-          <div class="analytics-stat-chip"><i data-lucide="bot"></i> إجمالي زيارات Google المسجلة: <strong>${Number(data.pagination.total || 0).toLocaleString('en')}</strong></div>
-        </div>
-        <div class="table-responsive"><table>
-          <thead><tr><th>#</th><th>الصفحة</th><th>الجهاز</th><th>الإحالة</th><th>وقت الزيارة</th><th>بصمة IP</th><th>User-Agent</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="7"><div class="empty-state"><p>ما تسجلات حتى زيارة من هاد الـBot</p></div></td></tr>'}</tbody>
-        </table></div>
-        ${renderPagination(data.pagination)}`;
-      refreshIcons();
-      bindPagination(root, nextPage => loadAnalyticsGoogleCrawler(nextPage));
-    })
-    .catch(error => {
-      console.error('[9sty Analytics] Google crawler log failed:', error);
-      root.innerHTML = `<div class="error-msg">تعذر تحميل سجل زيارات Google: ${escapeHTML(error.message || '')}</div>`;
-    });
 }
 
 function switchAnalyticsTableTab(tab) {
   analyticsState.tableTab = tab;
   renderAnalyticsTables();
-  if (tab === 'posts') {
-    loadAnalyticsTopPosts(analyticsState.postsPage);
-  } else if (tab === 'ads') {
-    loadAnalyticsAdsTable(analyticsState.adsPage);
-  } else if (tab === 'visits') {
-    loadAnalyticsVisitsTable(analyticsState.visitsPage);
-  } else {
-    loadAnalyticsCategoriesTable();
-  }
+  loadActiveAnalyticsTab();
 }
 
-// ===== Tab 1: Posts (Old and New) =====
+// ===== Tab 1: Daily Breakdown (Day by Day) =====
+function loadAnalyticsDailyTable() {
+  var content = document.getElementById('analytics-tab-content');
+  if (!content) return;
+  content.innerHTML = '<div class="loader-shimmer" style="height:140px;"></div>';
+
+  fetch(buildAnalyticsQuery('analytics_daily_breakdown'), { cache: 'no-store' })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
+      var days = data.days || [];
+      var tot = data.totals || {};
+
+      var rows = days.map(d => `
+        <tr>
+          <td style="font-weight:700; direction:ltr; text-align:right;">${escapeHTML(d.date)}</td>
+          <td style="font-weight:800; color:#2563eb;">${Number(d.unique_visitors).toLocaleString('en')}</td>
+          <td style="font-weight:700;">${Number(d.total_visits).toLocaleString('en')}</td>
+          <td>${Number(d.home_visits).toLocaleString('en')}</td>
+          <td style="font-weight:700; color:#d97706;">${Number(d.article_visits).toLocaleString('en')}</td>
+          <td style="font-weight:700; color:#7c3aed;">${Number(d.short_post_visits).toLocaleString('en')}</td>
+          <td style="font-weight:700; color:#0284c7;">${Number(d.short_link_clicks).toLocaleString('en')}</td>
+          <td style="font-weight:700; color:#059669;">${Number(d.banner_clicks).toLocaleString('en')}</td>
+          <td><span class="badge badge-bot-good">${Number(d.good_bots).toLocaleString('en')}</span></td>
+          <td><span class="badge badge-bot-malicious">${Number(d.blocked_bots).toLocaleString('en')}</span></td>
+        </tr>`).join('');
+
+      var totalsRow = `
+        <tr class="daily-totals-row">
+          <td>المجموع في الفترة</td>
+          <td style="color:#2563eb;">${Number(tot.unique_visitors || 0).toLocaleString('en')}</td>
+          <td>${Number(tot.total_visits || 0).toLocaleString('en')}</td>
+          <td>—</td>
+          <td style="color:#d97706;">${Number(tot.article_visits || 0).toLocaleString('en')}</td>
+          <td style="color:#7c3aed;">${Number(tot.short_post_visits || 0).toLocaleString('en')}</td>
+          <td style="color:#0284c7;">${Number(tot.short_link_clicks || 0).toLocaleString('en')}</td>
+          <td style="color:#059669;">${Number(tot.banner_clicks || 0).toLocaleString('en')}</td>
+          <td>${Number(tot.good_bots || 0).toLocaleString('en')}</td>
+          <td style="color:#dc2626;">${Number(tot.blocked_bots || 0).toLocaleString('en')}</td>
+        </tr>`;
+
+      content.innerHTML = `
+        <div class="analytics-summary-bar">
+          <div class="analytics-stat-chip"><i data-lucide="users" style="color:#2563eb;"></i> مجموع الزوار الفريدين (يومياً): <strong>${Number(tot.unique_visitors || 0).toLocaleString('en')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="eye" style="color:#d97706;"></i> زيارات المقالات: <strong>${Number(tot.article_visits || 0).toLocaleString('en')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="zap" style="color:#7c3aed;"></i> الشورتس والروابط: <strong>${Number((tot.short_post_visits || 0) + (tot.short_link_clicks || 0)).toLocaleString('en')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="mouse-pointer-click" style="color:#059669;"></i> نقرات البنرات: <strong>${Number(tot.banner_clicks || 0).toLocaleString('en')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="shield-ban" style="color:#dc2626;"></i> بوتات محظورة: <strong>${Number(tot.blocked_bots || 0).toLocaleString('en')}</strong></div>
+        </div>
+        <div class="analytics-filter-controls">
+          <div style="font-size:13px; color:var(--text-muted); font-weight:600;">تفاصيل الزوار والنشاط لكل يوم على حدة (${escapeHTML(data.period || '')})</div>
+          <button class="btn btn-secondary" onclick="exportDailyCSV()" style="padding:6px 12px; font-size:12.5px;">
+            <i data-lucide="download"></i> تصدير الجدول اليومي CSV
+          </button>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr>
+                <th>التاريخ</th>
+                <th>الزوار الفريدون</th>
+                <th>إجمالي الزيارات</th>
+                <th>الرئيسية</th>
+                <th>المقالات</th>
+                <th>الشورتس</th>
+                <th>الروابط المختصرة</th>
+                <th>نقرات البنرات</th>
+                <th>بوتات مسموحة</th>
+                <th>بوتات ممنوعة</th>
+              </tr>
+            </thead>
+            <tbody>${rows}${totalsRow}</tbody>
+          </table>
+        </div>`;
+      window.__lastDailyBreakdown = days;
+      refreshIcons();
+    })
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر تحميل الجدول اليومي</div>`; });
+}
+
+function exportDailyCSV() {
+  var days = window.__lastDailyBreakdown || [];
+  if (!days.length) { showToast('لا توجد بيانات للتصدير', 'error'); return; }
+  var csv = '\uFEFFالتاريخ,الزوار_الفريدون,إجمالي_الزيارات,الرئيسية,المقالات,الشورتس,الروابط_المختصرة,نقرات_البنرات,بوتات_مسموحة,بوتات_ممنوعة\n';
+  days.forEach(d => {
+    csv += `${d.date},${d.unique_visitors},${d.total_visits},${d.home_visits},${d.article_visits},${d.short_post_visits},${d.short_link_clicks},${d.banner_clicks},${d.good_bots},${d.blocked_bots}\n`;
+  });
+  var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  var link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.setAttribute('download', `daily_analytics_${analyticsState.range}.csv`);
+  document.body.appendChild(link); link.click(); document.body.removeChild(link);
+  showToast('تم تصدير الجدول اليومي بنجاح');
+}
+
+// ===== Tab 2: Posts (Regular Articles) =====
 function loadAnalyticsTopPosts(page = 1) {
   analyticsState.postsPage = page;
   var content = document.getElementById('analytics-tab-content');
   if (!content) return;
 
-  var url = `api.php?action=analytics_top_posts&page=${page}&per_page=12&sort_by=${encodeURIComponent(analyticsState.postsSort)}&order=${encodeURIComponent(analyticsState.postsOrder)}`;
-  if (analyticsState.postsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.postsSearch)}`;
-  }
-  if (analyticsState.filterTableByRange) {
-    url += `&filter_date_range=1&range=${encodeURIComponent(analyticsState.range)}`;
-    if (analyticsState.range === 'custom') {
-      url += `&start_date=${encodeURIComponent(analyticsState.customStart)}&end_date=${encodeURIComponent(analyticsState.customEnd)}`;
-    }
-  }
+  var url = buildAnalyticsQuery('analytics_top_posts') + `&content_type=article&page=${page}&per_page=12&sort_by=${encodeURIComponent(analyticsState.postsSort)}&order=${encodeURIComponent(analyticsState.postsOrder)}`;
+  if (analyticsState.postsSearch) url += `&search=${encodeURIComponent(analyticsState.postsSearch)}`;
+  if (analyticsState.filterTableByRange) url += `&filter_date_range=1`;
 
-  fetch(url)
+  fetch(url, { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
-      if (!data.success) {
-        content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`;
-        return;
-      }
-
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
       var rows = '';
       var statusMap = { published: 'منشور', draft: 'مسودة', archived: 'مؤرشف' };
 
-      data.posts.forEach((p, idx) => {
+      (data.posts || []).forEach((p, idx) => {
         var rank = (page - 1) * 12 + idx + 1;
         var rankBadge = rank <= 3
           ? `<span style="background:var(--brand-50); color:var(--brand-600); border:1px solid var(--brand-100); width:24px; height:24px; border-radius:50%; display:inline-grid; place-items:center; font-weight:800; font-size:12px;">${rank}</span>`
           : `<span style="color:var(--text-muted); font-weight:600; font-size:12px;">#${rank}</span>`;
-
         var img = p.image
           ? `<img class="thumb-preview" src="https://cdn.9sty.com/uploads/${p.image}" loading="lazy" width="46" height="32" style="border-radius:6px; object-fit:cover;">`
           : `<span style="color:var(--text-faint); font-size:11px;">—</span>`;
-
         var scBadge = p.short_code
           ? `<code style="background:var(--surface-2); padding:2px 6px; border-radius:4px; font-size:11px; color:var(--text-muted);">${escapeHTML(p.short_code)}</code>`
           : '';
-
-        var periodVisitsBadge = (p.period_visits !== undefined && p.period_visits !== null)
-          ? `<span style="font-weight:700; color:#2563eb;">${(parseInt(p.period_visits, 10) || 0).toLocaleString('en')}</span>`
-          : `<span style="color:var(--text-muted);">—</span>`;
 
         rows += `
               <tr>
@@ -1613,44 +1645,42 @@ function loadAnalyticsTopPosts(page = 1) {
                   ${scBadge ? '<div style="margin-top:2px;">' + scBadge + '</div>' : ''}
                 </td>
                 <td><span class="badge" style="background:var(--surface-2); border:1px solid var(--border); font-size:11.5px;">${escapeHTML(p.category_name || 'عام')}</span></td>
-                <td style="font-weight:700; color:var(--brand-600); font-family:var(--font-display);">${(p.views || 0).toLocaleString('en')}</td>
-                <td>${periodVisitsBadge}</td>
+                <td style="font-weight:800; color:#2563eb;">${Number(p.period_visits || 0).toLocaleString('en')} <small style="color:var(--text-muted);font-weight:500;">(${Number(p.period_unique_visitors || 0)} زائر)</small></td>
+                <td style="font-weight:700; color:var(--brand-600);">${Number(p.views || 0).toLocaleString('en')}</td>
                 <td style="font-weight:700; color:#f43f5e;">${p.comments_count || 0}</td>
                 <td><span class="badge ${p.status}">${statusMap[p.status] || p.status}</span></td>
                 <td style="color:var(--text-muted); font-size:12px;">${escapeHTML(p.created_at ? p.created_at.substring(0, 10) : '')}</td>
                 <td>
-                  <button class="act-btn" onclick="urlEditPost(${p.id})" title="تعديل"><i data-lucide="pencil"></i></button>
+                  <div class="table-actions">
+                    ${p.slug ? `<a class="act-btn" href="https://9sty.com/${encodeURIComponent(p.slug)}" target="_blank" title="معاينة"><i data-lucide="external-link"></i></a>` : ''}
+                    <button class="act-btn" onclick="urlEditPost(${p.id})" title="تعديل"><i data-lucide="pencil"></i></button>
+                  </div>
                 </td>
-              </tr>
-            `;
+              </tr>`;
       });
 
       var rangeCheckState = analyticsState.filterTableByRange ? 'checked' : '';
-
       content.innerHTML = `
             <div class="analytics-filter-controls">
               <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
                 <input type="text" class="analytics-search-input" id="ana-post-search" placeholder="بحث بالعنوان أو الكود..." value="${escapeHTML(analyticsState.postsSearch)}">
                 <select class="analytics-sort-select" id="ana-post-sort" onchange="changeAnalyticsPostsSort(this.value)">
-                  <option value="views" ${analyticsState.postsSort === 'views' ? 'selected' : ''}>الأعلى مشاهدة تراكمية (الكل)</option>
                   <option value="period_visits" ${analyticsState.postsSort === 'period_visits' ? 'selected' : ''}>الأكثر زيارة في الفترة المحددة</option>
+                  <option value="views" ${analyticsState.postsSort === 'views' ? 'selected' : ''}>الأعلى مشاهدة تراكمية (الكل)</option>
                   <option value="comments" ${analyticsState.postsSort === 'comments' ? 'selected' : ''}>الأكثر تفاعلاً (تعليقات)</option>
                   <option value="created_at" ${analyticsState.postsSort === 'created_at' ? 'selected' : ''}>الأحدث نشراً</option>
-                  <option value="id" ${analyticsState.postsSort === 'id' ? 'selected' : ''}>معرف المقال ID</option>
                 </select>
               </div>
-
-              <div style="display:flex; align-items:center; gap:8px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                 <label style="font-size:13px; font-weight:600; color:var(--text-muted); cursor:pointer; display:flex; align-items:center; gap:6px;">
                   <input type="checkbox" id="ana-filter-by-range" ${rangeCheckState} onchange="toggleFilterTableByRange(this.checked)">
-                  إظهار مقالات النطاق الزمني المحدد فقط
+                  المقالات المنشورة في الفترة فقط
                 </label>
                 <button class="btn btn-secondary" onclick="exportAnalyticsPostsCSV()" style="padding:6px 12px; font-size:12.5px;">
                   <i data-lucide="download"></i> تصدير CSV
                 </button>
               </div>
             </div>
-
             <div class="table-responsive">
               <table>
                 <thead>
@@ -1659,24 +1689,19 @@ function loadAnalyticsTopPosts(page = 1) {
                     <th>الغلاف</th>
                     <th>عنوان المقال</th>
                     <th>القسم</th>
+                    <th>زيارات الفترة (بشري)</th>
                     <th>إجمالي المشاهدات</th>
-                    <th>زيارات الفترة</th>
                     <th>التعليقات</th>
                     <th>الحالة</th>
                     <th>تاريخ النشر</th>
                     <th>إجراء</th>
                   </tr>
                 </thead>
-                <tbody>
-                  ${rows || `<tr><td colspan="10"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد نتائج مطابقة</p></div></td></tr>`}
-                </tbody>
+                <tbody>${rows || `<tr><td colspan="10"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد نتائج مطابقة</p></div></td></tr>`}</tbody>
               </table>
             </div>
-
-            ${renderPagination(data.pagination)}
-          `;
+            ${renderPagination(data.pagination)}`;
       refreshIcons();
-
       bindPagination(content, p => loadAnalyticsTopPosts(p));
 
       var searchInput = document.getElementById('ana-post-search');
@@ -1692,464 +1717,701 @@ function loadAnalyticsTopPosts(page = 1) {
         });
       }
     })
-    .catch(() => {
-      content.innerHTML = `<div class="error-msg">تعذّر جلب بيانات المقالات</div>`;
-    });
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر جلب بيانات المقالات</div>`; });
 }
 
-function changeAnalyticsPostsSort(val) {
-  analyticsState.postsSort = val;
-  analyticsState.postsPage = 1;
-  loadAnalyticsTopPosts(1);
-}
-
-function toggleFilterTableByRange(checked) {
-  analyticsState.filterTableByRange = checked;
-  analyticsState.postsPage = 1;
-  loadAnalyticsTopPosts(1);
-}
+function changeAnalyticsPostsSort(val) { analyticsState.postsSort = val; analyticsState.postsPage = 1; loadAnalyticsTopPosts(1); }
+function toggleFilterTableByRange(checked) { analyticsState.filterTableByRange = checked; analyticsState.postsPage = 1; loadAnalyticsTopPosts(1); }
 
 function exportAnalyticsPostsCSV() {
-  var url = `api.php?action=analytics_top_posts&page=1&per_page=500&sort_by=${encodeURIComponent(analyticsState.postsSort)}&order=${encodeURIComponent(analyticsState.postsOrder)}`;
-  if (analyticsState.postsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.postsSearch)}`;
-  }
-  if (analyticsState.filterTableByRange) {
-    url += `&filter_date_range=1&range=${encodeURIComponent(analyticsState.range)}`;
-    if (analyticsState.range === 'custom') {
-      url += `&start_date=${encodeURIComponent(analyticsState.customStart)}&end_date=${encodeURIComponent(analyticsState.customEnd)}`;
-    }
-  }
+  var url = buildAnalyticsQuery('analytics_top_posts') + `&content_type=article&page=1&per_page=500&sort_by=${encodeURIComponent(analyticsState.postsSort)}&order=${encodeURIComponent(analyticsState.postsOrder)}`;
+  if (analyticsState.postsSearch) url += `&search=${encodeURIComponent(analyticsState.postsSearch)}`;
+  if (analyticsState.filterTableByRange) url += `&filter_date_range=1`;
 
-  fetch(url)
-    .then(r => r.json())
-    .then(data => {
-      if (!data.success || !data.posts) {
-        showToast('تعذر تصدير البيانات', 'error');
-        return;
-      }
-      var csv = '\uFEFF';
-      csv += 'ID,العنوان,القسم,المشاهدات_التراكمية,زيارات_الفترة,التعليقات,الحالة,تاريخ_النشر\n';
-      data.posts.forEach(p => {
-        var title = (p.title || '').replace(/"/g, '""');
-        var cat = (p.category_name || 'عام').replace(/"/g, '""');
-        var pv = p.period_visits || 0;
-        csv += `"${p.id}","${title}","${cat}",${p.views || 0},${pv},${p.comments_count || 0},"${p.status}","${p.created_at || ''}"\n`;
-      });
-
-      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      var link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.setAttribute('download', `analytics_posts_${analyticsState.range}_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast('تم تصدير ملف CSV بنجاح');
-    })
-    .catch(() => showToast('خطأ أثناء تصدير الملف', 'error'));
+  fetch(url).then(r => r.json()).then(data => {
+    if (!data.success || !data.posts) { showToast('تعذر تصدير البيانات', 'error'); return; }
+    var csv = '\uFEFFID,العنوان,القسم,زيارات_الفترة,الزوار_الفريدون,المشاهدات_التراكمية,التعليقات,الحالة,تاريخ_النشر\n';
+    data.posts.forEach(p => {
+      csv += `"${p.id}","${(p.title || '').replace(/"/g, '""')}","${(p.category_name || 'عام').replace(/"/g, '""')}",${p.period_visits || 0},${p.period_unique_visitors || 0},${p.views || 0},${p.comments_count || 0},"${p.status}","${p.created_at || ''}"\n`;
+    });
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    var link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.setAttribute('download', `analytics_posts_${analyticsState.range}.csv`);
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+    showToast('تم تصدير ملف CSV بنجاح');
+  });
 }
 
-// ===== Tab 2: Promotional Click Tracking (jb_promo_clicks) =====
+// ===== Tab 3: Shorts (Short Posts + Short Links) =====
+function loadAnalyticsShortsTab() {
+  var content = document.getElementById('analytics-tab-content');
+  if (!content) return;
+  content.innerHTML = '<div class="loader-shimmer" style="height:140px;"></div>';
+
+  var url = buildAnalyticsQuery('analytics_shorts_report');
+  if (analyticsState.shortsSearch) url += `&search=${encodeURIComponent(analyticsState.shortsSearch)}`;
+
+  fetch(url, { cache: 'no-store' })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
+      var s = data.summary || {};
+      var spRows = (data.short_posts || []).map((p, idx) => {
+        var img = p.image ? `<img class="thumb-preview" src="${p.image.startsWith('http') ? p.image : 'https://cdn.9sty.com/uploads/' + p.image}" width="44" height="32" style="border-radius:6px;object-fit:cover;">` : '—';
+        return `
+          <tr>
+            <td>#${idx + 1}</td>
+            <td>${img}</td>
+            <td><code style="background:var(--brand-50); color:var(--brand-600); padding:2px 7px; border-radius:6px; font-weight:700;">/${escapeHTML(p.slug || '')}</code></td>
+            <td style="font-weight:600; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              <a href="javascript:void(0)" onclick="urlEditShortPost(${p.id})">${escapeHTML(p.title || p.excerpt || 'بدون عنوان')}</a>
+            </td>
+            <td style="font-weight:800; color:#7c3aed;">${Number(p.period_visits || 0).toLocaleString('en')} <small style="color:var(--text-muted); font-weight:500;">(${Number(p.period_unique || 0)} زائر)</small></td>
+            <td style="font-weight:700; color:var(--brand-600);">${Number(p.views || 0).toLocaleString('en')}</td>
+            <td><span class="badge ${p.status}">${p.status === 'published' ? 'منشور' : p.status}</span></td>
+            <td style="font-size:12px; color:var(--text-muted);">${escapeHTML((p.created_at || '').substring(0, 10))}</td>
+            <td>
+              <div class="table-actions">
+                <a class="act-btn" href="https://9sty.com/${encodeURIComponent(p.slug || '')}" target="_blank" title="عرض"><i data-lucide="external-link"></i></a>
+                <button class="act-btn" onclick="urlEditShortPost(${p.id})" title="تعديل"><i data-lucide="pencil"></i></button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+
+      var slRows = (data.short_links || []).map((l, idx) => `
+        <tr>
+          <td>#${idx + 1}</td>
+          <td><code style="background:var(--brand-50); color:var(--brand-600); padding:2px 8px; border-radius:6px; font-weight:700;">/s/${escapeHTML(l.short_code)}</code></td>
+          <td style="max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:ltr; text-align:right;"><a href="${escapeHTML(l.destination_url)}" target="_blank" style="color:var(--info);">${escapeHTML(l.destination_url)}</a></td>
+          <td style="font-weight:800; color:#0284c7;">${Number(l.period_clicks || 0).toLocaleString('en')} <small style="color:var(--text-muted); font-weight:500;">(${Number(l.period_unique_ips || 0)} IP)</small></td>
+          <td style="font-weight:700; color:var(--brand-600);">${Number(l.total_clicks || 0).toLocaleString('en')}</td>
+          <td style="font-size:12px; color:var(--text-muted);">${escapeHTML((l.created_at || '').substring(0, 10))}</td>
+        </tr>`).join('');
+
+      content.innerHTML = `
+        <div class="analytics-summary-bar">
+          <div class="analytics-stat-chip"><i data-lucide="zap" style="color:#7c3aed;"></i> المنشورات القصيرة: <strong>${Number(s.short_posts_count || 0)}</strong> (${Number(s.short_posts_period_visits || 0).toLocaleString('en')} زيارة بالفترة)</div>
+          <div class="analytics-stat-chip"><i data-lucide="link-2" style="color:#0284c7;"></i> الروابط المختصرة: <strong>${Number(s.short_links_count || 0)}</strong> (${Number(s.short_links_period_clicks || 0).toLocaleString('en')} نقرة بالفترة)</div>
+          <div class="analytics-stat-chip"><i data-lucide="eye" style="color:var(--brand-600);"></i> إجمالي مشاهدات الشورتس: <strong>${Number(s.short_posts_total_views || 0).toLocaleString('en')}</strong></div>
+        </div>
+        <div class="analytics-filter-controls">
+          <input type="text" class="analytics-search-input" id="ana-shorts-search" placeholder="بحث في الشورتس أو الروابط المختصرة..." value="${escapeHTML(analyticsState.shortsSearch)}">
+        </div>
+
+        <h3 style="font-size:15px; font-weight:800; margin:10px 0 12px; display:flex; align-items:center; gap:8px;"><i data-lucide="zap" style="color:#7c3aed;width:17px;height:17px;"></i> المنشورات القصيرة (Short Posts)</h3>
+        <div class="table-responsive" style="margin-bottom:26px;">
+          <table>
+            <thead><tr><th>#</th><th>الغلاف</th><th>الكود / Slug</th><th>العنوان / الوصف</th><th>زيارات الفترة</th><th>إجمالي المشاهدات</th><th>الحالة</th><th>التاريخ</th><th>إجراء</th></tr></thead>
+            <tbody>${spRows || `<tr><td colspan="9"><div class="empty-state"><p>لا توجد منشورات قصيرة</p></div></td></tr>`}</tbody>
+          </table>
+        </div>
+
+        <h3 style="font-size:15px; font-weight:800; margin:10px 0 12px; display:flex; align-items:center; gap:8px;"><i data-lucide="link-2" style="color:#0284c7;width:17px;height:17px;"></i> الروابط المختصرة (/s/code)</h3>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>#</th><th>الكود المختصر</th><th>الرابط المستهدف</th><th>نقرات الفترة (بشري)</th><th>إجمالي النقرات</th><th>تاريخ الإنشاء</th></tr></thead>
+            <tbody>${slRows || `<tr><td colspan="6"><div class="empty-state"><p>لا توجد روابط مختصرة</p></div></td></tr>`}</tbody>
+          </table>
+        </div>`;
+      refreshIcons();
+
+      var sInp = document.getElementById('ana-shorts-search');
+      if (sInp) {
+        var dt;
+        sInp.addEventListener('input', e => {
+          clearTimeout(dt);
+          dt = setTimeout(() => { analyticsState.shortsSearch = e.target.value.trim(); loadAnalyticsShortsTab(); }, 300);
+        });
+      }
+    })
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر جلب إحصائيات الشورتس</div>`; });
+}
+
+// ===== Tab 4: Banners (Per-Banner Report + Detailed Clicks Log) =====
+function loadAnalyticsBannersTab() {
+  var content = document.getElementById('analytics-tab-content');
+  if (!content) return;
+  if (analyticsState.bannersSubTab === 'clicks') {
+    loadAnalyticsAdsTable(analyticsState.adsPage);
+    return;
+  }
+  content.innerHTML = '<div class="loader-shimmer" style="height:140px;"></div>';
+
+  fetch(buildAnalyticsQuery('analytics_banners_report'), { cache: 'no-store' })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
+      var s = data.summary || {};
+      var rows = (data.banners || []).map((b, idx) => {
+        var img = b.image ? `<img class="thumb-preview" src="${escapeHTML(b.image)}" width="46" height="34" style="border-radius:6px;object-fit:cover;">` : '—';
+        var typeBadge = b.type === 'custom'
+          ? '<span class="badge active">بنر مخصص</span>'
+          : '<span class="badge" style="background:#dbeafe;color:#1d4ed8;">JanaBio</span>';
+        return `
+          <tr>
+            <td>#${idx + 1}</td>
+            <td>${img}</td>
+            <td>
+              <div style="font-weight:700; color:var(--text);">${escapeHTML(b.name)}</div>
+              <small style="color:var(--text-muted); font-family:monospace;">${escapeHTML(b.id)}</small>
+            </td>
+            <td>${typeBadge}</td>
+            <td style="font-weight:800; color:#059669; font-size:15px;">${Number(b.period_clicks || 0).toLocaleString('en')}</td>
+            <td>${Number(b.period_unique_ips || 0).toLocaleString('en')}</td>
+            <td style="font-weight:700; color:var(--brand-600);">${Number(b.total_clicks || 0).toLocaleString('en')}</td>
+            <td style="font-size:12px; color:var(--text-muted);">📱 ${Number(b.mobile_clicks || 0)} | 💻 ${Number(b.desktop_clicks || 0)}</td>
+            <td style="font-size:12px; color:var(--text-muted); direction:ltr; text-align:right;">${escapeHTML((b.last_click || '—').substring(0, 16))}</td>
+            <td>
+              <button class="btn btn-secondary" style="padding:4px 10px; font-size:11.5px;" onclick="analyticsState.adsSourceFilter='${escapeJS(b.id)}'; analyticsState.bannersSubTab='clicks'; loadAnalyticsAdsTable(1);">
+                سجل النقرات
+              </button>
+            </td>
+          </tr>`;
+      }).join('');
+
+      content.innerHTML = `
+        <div class="subtab-pills">
+          <button class="subtab-pill active" onclick="analyticsState.bannersSubTab='summary'; loadAnalyticsBannersTab();">ملخص كل بنر (Banners)</button>
+          <button class="subtab-pill" onclick="analyticsState.bannersSubTab='clicks'; loadAnalyticsAdsTable(1);">سجل النقرات التفصيلي</button>
+        </div>
+        <div class="analytics-summary-bar">
+          <div class="analytics-stat-chip"><i data-lucide="image" style="color:#2563eb;"></i> عدد البنرات: <strong>${Number(s.total_banners || 0)}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="mouse-pointer-click" style="color:#059669;"></i> نقرات الفترة (بشري): <strong>${Number(s.period_clicks || 0).toLocaleString('en')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="award" style="color:#d97706;"></i> أفضل بنر: <strong>${escapeHTML(s.top_banner || '—')}</strong></div>
+          <div class="analytics-stat-chip"><i data-lucide="bar-chart" style="color:var(--brand-600);"></i> إجمالي النقرات: <strong>${Number(s.all_time_clicks || 0).toLocaleString('en')}</strong></div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead>
+              <tr><th>#</th><th>الصورة</th><th>اسم البنر</th><th>النوع</th><th>نقرات الفترة</th><th>زوار فريدون</th><th>إجمالي النقرات</th><th>الأجهزة</th><th>آخر نقرة</th><th>التفاصيل</th></tr>
+            </thead>
+            <tbody>${rows || `<tr><td colspan="10"><div class="empty-state"><p>لا توجد بنرات مسجلة</p></div></td></tr>`}</tbody>
+          </table>
+        </div>`;
+      refreshIcons();
+    })
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر تحميل تقرير البنرات</div>`; });
+}
+
 function loadAnalyticsAdsTable(page = 1) {
   analyticsState.adsPage = page;
   var content = document.getElementById('analytics-tab-content');
   if (!content) return;
 
   var url = buildAnalyticsQuery('analytics_promo_clicks') + `&page=${page}&per_page=15`;
-  if (analyticsState.adsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.adsSearch)}`;
-  }
-  if (analyticsState.adsSourceFilter) {
-    url += `&product_id=${encodeURIComponent(analyticsState.adsSourceFilter)}`;
-  }
+  if (analyticsState.adsSearch) url += `&search=${encodeURIComponent(analyticsState.adsSearch)}`;
+  if (analyticsState.adsSourceFilter) url += `&product_id=${encodeURIComponent(analyticsState.adsSourceFilter)}`;
 
   fetch(url, { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
-      if (!data.success) {
-        content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`;
-        return;
-      }
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
 
       var summary = data.summary || { total_clicks: 0, distinct_sources: 0, distinct_ips: 0, top_source: '—' };
-      var rows = '';
-
-      (data.clicks || []).forEach(item => {
-        var sourcePill = item.product_id
-          ? `<span class="ad-source-pill"><i data-lucide="tag"></i> ${escapeHTML(item.product_id)}</span>`
-          : `<span style="color:var(--text-faint); font-size:11px;">—</span>`;
-
-        var pageDisplay = item.page_url
-          ? `<span title="${escapeHTML(item.page_url)}" style="color:var(--text); font-weight:600; direction:ltr; display:inline-block; max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(item.page_url)}</span>`
-          : '<span style="color:var(--text-faint);">—</span>';
-
-        var refDisplay = item.referrer
-          ? `<span title="${escapeHTML(item.referrer)}" style="max-width:180px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:ltr; text-align:right; font-size:12px; color:var(--text-muted);">${escapeHTML(item.referrer.replace(/^https?:\/\//, ''))}</span>`
-          : `<span style="color:var(--text-faint); font-size:11px;">مباشر (Direct)</span>`;
-
-        var postDisplay = item.post_id
-          ? `<code style="background:var(--brand-50); color:var(--brand-600); padding:2px 6px; border-radius:4px; font-weight:700;">#${escapeHTML(item.post_id)}</code>`
-          : '<span style="color:var(--text-faint);">—</span>';
-
-        rows += `
-              <tr>
-                <td style="color:var(--text-muted); font-weight:600;">#${item.id}</td>
-                <td>${sourcePill}</td>
-                <td>${postDisplay}</td>
-                <td>${pageDisplay}</td>
-                <td>${refDisplay}</td>
-                <td><span class="tracking-ip-badge">${escapeHTML(item.ip_hash || '—')}</span></td>
-                <td>${escapeHTML(item.device_type || '—')}</td>
-                <td><span class="tracking-time-badge">${escapeHTML(item.clicked_at || '—')}</span></td>
-              </tr>
-            `;
-      });
+      var rows = (data.clicks || []).map(item => `
+        <tr>
+          <td style="color:var(--text-muted); font-weight:600;">#${item.id}</td>
+          <td>
+            <span class="ad-source-pill"><i data-lucide="tag"></i> ${escapeHTML(item.banner_name || item.product_id || '—')}</span>
+            <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${escapeHTML(item.banner_type || '')} (${escapeHTML(item.product_id || '')})</div>
+          </td>
+          <td>${item.post_title ? `<a href="javascript:void(0)" onclick="urlEditPost(${item.post_id})" style="font-weight:600;">${escapeHTML(item.post_title)}</a>` : (item.post_id ? `#${item.post_id}` : '—')}</td>
+          <td><span title="${escapeHTML(item.page_url || '')}" style="direction:ltr; display:inline-block; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(item.page_url || '—')}</span></td>
+          <td>${escapeHTML(item.device_type || '—')}</td>
+          <td><span class="tracking-ip-badge">${escapeHTML(item.ip_hash ? item.ip_hash.substring(0, 12) + '…' : '—')}</span></td>
+          <td><span class="tracking-time-badge">${escapeHTML(item.clicked_at || '—')}</span></td>
+        </tr>`).join('');
 
       content.innerHTML = `
-            <div class="analytics-summary-bar">
-              <div class="analytics-stat-chip">
-                <i data-lucide="mouse-pointer-click" style="color:var(--brand-600); width:16px; height:16px;"></i>
-                إجمالي النقرات المسجلة: <strong>${summary.total_clicks.toLocaleString('en')}</strong>
-              </div>
-              <div class="analytics-stat-chip">
-                <i data-lucide="layers" style="color:#2563eb; width:16px; height:16px;"></i>
-                المنتجات الفريدة: <strong>${summary.distinct_sources}</strong>
-              </div>
-              <div class="analytics-stat-chip">
-                <i data-lucide="users" style="color:#059669; width:16px; height:16px;"></i>
-                بصمات IP الفريدة: <strong>${summary.distinct_ips.toLocaleString('en')}</strong>
-              </div>
-              <div class="analytics-stat-chip">
-                <i data-lucide="star" style="color:#d97706; width:16px; height:16px;"></i>
-                المنتج الأكثر نقراً: <strong>${escapeHTML(summary.top_source || '—')}</strong>
-              </div>
+            <div class="subtab-pills">
+              <button class="subtab-pill" onclick="analyticsState.bannersSubTab='summary'; analyticsState.adsSourceFilter=''; loadAnalyticsBannersTab();">ملخص كل بنر (Banners)</button>
+              <button class="subtab-pill active" onclick="analyticsState.bannersSubTab='clicks'; loadAnalyticsAdsTable(1);">سجل النقرات التفصيلي</button>
             </div>
-
+            <div class="analytics-summary-bar">
+              <div class="analytics-stat-chip"><i data-lucide="mouse-pointer-click" style="color:#059669;"></i> نقرات الفترة: <strong>${summary.total_clicks.toLocaleString('en')}</strong></div>
+              <div class="analytics-stat-chip"><i data-lucide="layers" style="color:#2563eb;"></i> بنرات تم النقر عليها: <strong>${summary.distinct_sources}</strong></div>
+              <div class="analytics-stat-chip"><i data-lucide="users" style="color:#7c3aed;"></i> زوار فريدون (IP): <strong>${summary.distinct_ips.toLocaleString('en')}</strong></div>
+              <div class="analytics-stat-chip"><i data-lucide="star" style="color:#d97706;"></i> الأبرز: <strong>${escapeHTML(summary.top_source || '—')}</strong></div>
+            </div>
             <div class="analytics-filter-controls">
               <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <input type="text" class="analytics-search-input" id="ana-ads-search" placeholder="بحث بالمنتج، المقال، الجهاز، الرابط، أو الإحالة..." value="${escapeHTML(analyticsState.adsSearch)}">
-                <input type="text" class="analytics-search-input" id="ana-ads-source-filter" style="width:160px;" placeholder="فلترة بمعرف المنتج..." value="${escapeHTML(analyticsState.adsSourceFilter)}">
+                <input type="text" class="analytics-search-input" id="ana-ads-search" placeholder="بحث باسم البنر، المقال، الجهاز..." value="${escapeHTML(analyticsState.adsSearch)}">
+                <input type="text" class="analytics-search-input" id="ana-ads-source-filter" style="width:160px;" placeholder="معرف البنر..." value="${escapeHTML(analyticsState.adsSourceFilter)}">
+                ${analyticsState.adsSourceFilter ? `<button class="btn btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="analyticsState.adsSourceFilter=''; loadAnalyticsAdsTable(1);">إزالة الفلتر</button>` : ''}
               </div>
-
-              <div style="display:flex; align-items:center; gap:8px;">
-                <button class="btn btn-secondary" onclick="exportAnalyticsAdsCSV()" style="padding:6px 12px; font-size:12.5px;">
-                  <i data-lucide="download"></i> تصدير سجل النقرات CSV
-                </button>
-              </div>
+              <button class="btn btn-secondary" onclick="exportAnalyticsAdsCSV()" style="padding:6px 12px; font-size:12.5px;"><i data-lucide="download"></i> تصدير CSV</button>
             </div>
-
             <div class="table-responsive">
               <table>
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>معرف المنتج</th>
-                    <th>معرف المقال</th>
-                    <th>رابط الصفحة</th>
-                    <th>مصدر الإحالة (Referrer)</th>
-                    <th>بصمة IP</th>
-                    <th>الجهاز</th>
-                    <th>وقت النقر (Clicked At)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${rows || `<tr><td colspan="8"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد نقرات مسجلة في هذا النطاق الزمني</p></div></td></tr>`}
-                </tbody>
+                <thead><tr><th>#</th><th>البنر / المنتج</th><th>المقال</th><th>الصفحة</th><th>الجهاز</th><th>بصمة الزائر</th><th>وقت النقر</th></tr></thead>
+                <tbody>${rows || `<tr><td colspan="7"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد نقرات مسجلة في هذه الفترة</p></div></td></tr>`}</tbody>
               </table>
             </div>
-
-            ${renderPagination(data.pagination)}
-          `;
+            ${renderPagination(data.pagination)}`;
       refreshIcons();
-
       bindPagination(content, p => loadAnalyticsAdsTable(p));
 
-      var searchInput = document.getElementById('ana-ads-search');
-      if (searchInput) {
-        var debounceAdsTimer;
-        searchInput.addEventListener('input', e => {
-          clearTimeout(debounceAdsTimer);
-          debounceAdsTimer = setTimeout(() => {
-            analyticsState.adsSearch = e.target.value.trim();
-            analyticsState.adsPage = 1;
-            loadAnalyticsAdsTable(1);
-          }, 300);
+      var sInp = document.getElementById('ana-ads-search');
+      if (sInp) {
+        var dt1;
+        sInp.addEventListener('input', e => {
+          clearTimeout(dt1);
+          dt1 = setTimeout(() => { analyticsState.adsSearch = e.target.value.trim(); loadAnalyticsAdsTable(1); }, 300);
         });
       }
-
-      var sourceInput = document.getElementById('ana-ads-source-filter');
-      if (sourceInput) {
-        var debounceSourceTimer;
-        sourceInput.addEventListener('input', e => {
-          clearTimeout(debounceSourceTimer);
-          debounceSourceTimer = setTimeout(() => {
-            analyticsState.adsSourceFilter = e.target.value.trim();
-            analyticsState.adsPage = 1;
-            loadAnalyticsAdsTable(1);
-          }, 300);
+      var srcInp = document.getElementById('ana-ads-source-filter');
+      if (srcInp) {
+        var dt2;
+        srcInp.addEventListener('input', e => {
+          clearTimeout(dt2);
+          dt2 = setTimeout(() => { analyticsState.adsSourceFilter = e.target.value.trim(); loadAnalyticsAdsTable(1); }, 300);
         });
       }
     })
-    .catch(() => {
-      content.innerHTML = `<div class="error-msg">تعذّر جلب بيانات تتبع الإعلانات</div>`;
-    });
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر جلب سجل نقرات البنرات</div>`; });
 }
 
 function exportAnalyticsAdsCSV() {
-  var url = buildAnalyticsQuery('analytics_promo_clicks') + '&page=1&per_page=1000';
-  if (analyticsState.adsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.adsSearch)}`;
-  }
-  if (analyticsState.adsSourceFilter) {
-    url += `&product_id=${encodeURIComponent(analyticsState.adsSourceFilter)}`;
-  }
-
-  fetch(url, { cache: 'no-store' })
-    .then(r => r.json())
-    .then(data => {
-      if (!data.success || !data.clicks) {
-        showToast('تعذر تصدير البيانات', 'error');
-        return;
-      }
-      var csv = '\uFEFF';
-      csv += 'ID,معرف_المنتج,معرف_المقال,رابط_الصفحة,نوع_الجهاز,بصمة_IP,الإحالة,User_Agent,وقت_النقر\n';
-      data.clicks.forEach(a => {
-        var fields = [a.id, a.product_id, a.post_id, a.page_url, a.device_type, a.ip_hash, a.referrer, a.user_agent, a.clicked_at];
-        csv += fields.map(value => `"${String(value || '').replace(/"/g, '""')}"`).join(',') + '\n';
-      });
-
-      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      var link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.setAttribute('download', `analytics_promo_clicks_${analyticsState.range}_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast('تم تصدير سجل نقرات الإعلانات بنجاح');
-    })
-    .catch(() => showToast('خطأ أثناء تصدير الملف', 'error'));
+  var url = buildAnalyticsQuery('analytics_promo_clicks') + '&page=1&per_page=500';
+  if (analyticsState.adsSearch) url += `&search=${encodeURIComponent(analyticsState.adsSearch)}`;
+  if (analyticsState.adsSourceFilter) url += `&product_id=${encodeURIComponent(analyticsState.adsSourceFilter)}`;
+  fetch(url, { cache: 'no-store' }).then(r => r.json()).then(data => {
+    if (!data.success || !data.clicks) { showToast('تعذر تصدير البيانات', 'error'); return; }
+    var csv = '\uFEFFID,البنر,المعرف,المقال,الصفحة,الجهاز,وقت_النقر\n';
+    data.clicks.forEach(a => {
+      csv += [a.id, a.banner_name, a.product_id, a.post_title || a.post_id, a.page_url, a.device_type, a.clicked_at].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(',') + '\n';
+    });
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    var link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.setAttribute('download', `analytics_banners_${analyticsState.range}.csv`);
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+    showToast('تم تصدير سجل البنرات بنجاح');
+  });
 }
 
-// ===== Tab 3: News Visits Tracking (news_tracking) =====
+// ===== Tab 5: Bots Monitoring & Malicious Bot Firewall =====
+function loadAnalyticsBotsTab(page = 1) {
+  analyticsState.botsPage = page;
+  var content = document.getElementById('analytics-tab-content');
+  if (!content) return;
+  content.innerHTML = '<div class="loader-shimmer" style="height:160px;"></div>';
+
+  var ovUrl = buildAnalyticsQuery('analytics_bots_overview');
+  var logsUrl = buildAnalyticsQuery('analytics_bots_logs') + `&page=${page}&per_page=20&status=${encodeURIComponent(analyticsState.botsStatusFilter)}&search=${encodeURIComponent(analyticsState.botsSearch)}`;
+
+  Promise.all([
+    fetch(ovUrl, { cache: 'no-store' }).then(r => r.json()),
+    fetch(logsUrl, { cache: 'no-store' }).then(r => r.json())
+  ]).then(([ov, lg]) => {
+    if (!ov.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(ov.message || 'خطأ')}</div>`; return; }
+
+    var st = ov.stats || {};
+    var cfg = ov.settings || {};
+    var botSummary = ov.bot_summary || [];
+    var rules = ov.rules || [];
+    var logs = (lg && lg.success && lg.logs) ? lg.logs : [];
+    var pag = (lg && lg.pagination) ? lg.pagination : { page: 1, total_pages: 1 };
+
+    var classLabel = {
+      good_bot: '<span class="badge badge-bot-good">بوت موثوق</span>',
+      suspicious_bot: '<span class="badge badge-bot-suspicious">مريب</span>',
+      malicious_bot: '<span class="badge badge-bot-malicious">بوت خبيث</span>'
+    };
+    var catLabel = {
+      search_engine: 'محرك بحث',
+      social_preview: 'معاينة تواصل',
+      ad_crawler: 'زاحف إعلانات',
+      ai_scraper: 'سكرابر AI',
+      seo_scraper: 'سكرابر SEO',
+      cli_tool: 'أداة برمجية',
+      headless_browser: 'متصفح آلي',
+      security_scanner: 'فاحص ثغرات',
+      spam_probe: 'محاولة اختراق/سبام',
+      custom_block: 'حظر يدوي',
+      unknown_bot: 'غير مصنف'
+    };
+
+    var summaryRows = botSummary.map(b => {
+      var isBlocked = b.action_taken === 'blocked';
+      var actionBadge = isBlocked
+        ? '<span class="badge badge-bot-malicious">تم منعه (403)</span>'
+        : '<span class="badge active">مسموح بالدخول</span>';
+      var toggleAction = isBlocked ? 'allow' : 'block';
+      var toggleLabel = isBlocked ? 'سماح' : 'منع هذا البوت';
+      var toggleCls = isBlocked ? 'btn-secondary' : 'danger';
+      return `
+        <tr>
+          <td style="font-weight:700;">${escapeHTML(b.bot_name)}</td>
+          <td>${escapeHTML(catLabel[b.bot_category] || b.bot_category)}</td>
+          <td>${classLabel[b.classification] || escapeHTML(b.classification)}</td>
+          <td>${actionBadge}</td>
+          <td style="font-weight:800;">${Number(b.hits).toLocaleString('en')}</td>
+          <td>${Number(b.unique_ips).toLocaleString('en')}</td>
+          <td style="direction:ltr; text-align:right; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHTML(b.sample_uri || '/')}</td>
+          <td style="font-size:12px; color:var(--text-muted); direction:ltr; text-align:right;">${escapeHTML((b.last_seen || '').substring(0, 16))}</td>
+          <td>
+            <button class="act-btn ${toggleCls}" style="width:auto; padding:4px 10px; font-size:11.5px;" onclick="quickBotRule('bot_name', '${escapeJS(b.bot_name)}', '${toggleAction}')">
+              ${toggleLabel}
+            </button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    var logRows = logs.map(l => {
+      var isBlocked = l.action_taken === 'blocked';
+      return `
+        <tr>
+          <td style="color:var(--text-muted);">#${l.id}</td>
+          <td style="font-weight:700;">${escapeHTML(l.bot_name)}<div>${classLabel[l.classification] || ''}</div></td>
+          <td>${isBlocked ? '<span class="badge badge-bot-malicious">محظور 403</span>' : '<span class="badge active">مسموح</span>'}</td>
+          <td>
+            <span class="tracking-ip-badge">${escapeHTML(l.ip_address)}</span>
+            <button class="act-btn del" style="padding:2px 6px; font-size:11px; margin-right:4px;" title="حظر هذا IP" onclick="quickBotRule('ip', '${escapeJS(l.ip_address)}', 'block')">حظر IP</button>
+          </td>
+          <td style="direction:ltr; text-align:right; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHTML(l.request_uri || '')}">${escapeHTML(l.request_uri || '/')}</td>
+          <td style="font-size:12px; color:var(--text-muted);">${escapeHTML(l.block_reason || '—')}</td>
+          <td><span class="tracking-time-badge">${escapeHTML((l.created_at || '').substring(0, 19))}</span></td>
+          <td><details><summary style="cursor:pointer; font-size:12px;">عرض UA</summary><small style="direction:ltr; display:block; max-width:300px; overflow-wrap:anywhere;">${escapeHTML(l.user_agent || '')}</small></details></td>
+        </tr>`;
+    }).join('');
+
+    var ruleRows = rules.map(r => `
+      <tr>
+        <td><span class="badge">${r.rule_type === 'ip' ? 'عنوان IP' : (r.rule_type === 'bot_name' ? 'اسم البوت' : 'User-Agent')}</span></td>
+        <td style="direction:ltr; text-align:right; font-weight:700;"><code>${escapeHTML(r.pattern)}</code></td>
+        <td>${r.action === 'block' ? '<span class="badge badge-bot-malicious">منع (403)</span>' : '<span class="badge active">سماح</span>'}</td>
+        <td>${escapeHTML(r.note || '—')}</td>
+        <td style="font-weight:700;">${Number(r.hits || 0).toLocaleString('en')}</td>
+        <td>
+          <button class="act-btn" onclick="toggleBotRule(${r.id}, ${r.is_active == 1 ? 0 : 1})" title="${r.is_active == 1 ? 'تعطيل' : 'تفعيل'}">
+            <span class="badge ${r.is_active == 1 ? 'active' : 'inactive'}">${r.is_active == 1 ? 'مفعل' : 'معطل'}</span>
+          </button>
+        </td>
+        <td><button class="act-btn del" onclick="deleteBotRule(${r.id})" title="حذف"><i data-lucide="trash-2"></i></button></td>
+      </tr>`).join('');
+
+    var subTab = analyticsState.botsSubTab || 'summary';
+
+    content.innerHTML = `
+      <div class="analytics-summary-bar">
+        <div class="analytics-stat-chip"><i data-lucide="bot" style="color:#2563eb;"></i> إجمالي دخول البوتات: <strong>${Number(st.total_hits || 0).toLocaleString('en')}</strong></div>
+        <div class="analytics-stat-chip"><i data-lucide="check-circle-2" style="color:#059669;"></i> بوتات موثوقة مسموحة: <strong>${Number(st.good_hits || 0).toLocaleString('en')}</strong></div>
+        <div class="analytics-stat-chip"><i data-lucide="shield-ban" style="color:#dc2626;"></i> بوتات خبيثة تم منعها: <strong style="color:#dc2626;">${Number(st.blocked_hits || 0).toLocaleString('en')}</strong></div>
+        <div class="analytics-stat-chip"><i data-lucide="lock" style="color:#d97706;"></i> قواعد الحظر النشطة: <strong>${Number(st.active_rules || 0)}</strong></div>
+      </div>
+
+      <div class="firewall-settings-card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h3 style="font-size:15px; font-weight:800; margin:0; display:flex; align-items:center; gap:8px;">
+            <i data-lucide="shield" style="color:var(--brand-600); width:18px; height:18px;"></i>
+            إعدادات جدار حماية البوتات (Bot Firewall)
+          </h3>
+          <button class="btn" style="padding:7px 14px; font-size:12.5px;" onclick="saveBotFirewallSettings()">
+            <i data-lucide="save"></i> حفظ إعدادات الحماية
+          </button>
+        </div>
+        <div class="firewall-toggles-grid">
+          <label class="firewall-toggle-item">
+            <span>تفعيل نظام تصفية وحماية البوتات</span>
+            <input type="checkbox" id="fw-enabled" ${cfg.bot_guard_enabled === '1' ? 'checked' : ''}>
+          </label>
+          <label class="firewall-toggle-item">
+            <span>منع البوتات الخبيثة والأدوات (403)</span>
+            <input type="checkbox" id="fw-block-malicious" ${cfg.bot_block_malicious === '1' ? 'checked' : ''}>
+          </label>
+          <label class="firewall-toggle-item">
+            <span>منع بوتات السكرابينغ و AI (Ahrefs, GPTBot...)</span>
+            <input type="checkbox" id="fw-block-scrapers" ${cfg.bot_block_scrapers === '1' ? 'checked' : ''}>
+          </label>
+          <label class="firewall-toggle-item">
+            <span>حظر تلقائي للـ IP عند فحص الثغرات (.env, wp-login)</span>
+            <input type="checkbox" id="fw-auto-probe" ${cfg.bot_auto_block_on_probe === '1' ? 'checked' : ''}>
+          </label>
+          <div class="firewall-toggle-item" style="cursor:default;">
+            <span>الحد الأقصى للطلبات/دقيقة للـ IP:</span>
+            <input type="number" id="fw-rate-limit" value="${escapeHTML(cfg.bot_rate_limit_per_min || '90')}" min="0" max="2000" style="width:76px; padding:4px 8px; border:1px solid var(--border); border-radius:6px; background:var(--surface-2); color:var(--text); text-align:center;">
+          </div>
+        </div>
+      </div>
+
+      <div class="subtab-pills">
+        <button class="subtab-pill ${subTab === 'summary' ? 'active' : ''}" onclick="analyticsState.botsSubTab='summary'; loadAnalyticsBotsTab(1);">ملخص البوتات (${botSummary.length})</button>
+        <button class="subtab-pill ${subTab === 'logs' ? 'active' : ''}" onclick="analyticsState.botsSubTab='logs'; loadAnalyticsBotsTab(1);">سجل الدخول المباشر</button>
+        <button class="subtab-pill ${subTab === 'rules' ? 'active' : ''}" onclick="analyticsState.botsSubTab='rules'; loadAnalyticsBotsTab(1);">قواعد المنع والسماح (${rules.length})</button>
+      </div>
+
+      <div id="bots-sub-summary" style="display:${subTab === 'summary' ? 'block' : 'none'};">
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>اسم البوت</th><th>التصنيف</th><th>الخطورة</th><th>الإجراء</th><th>عدد الزيارات</th><th>IPs فريدة</th><th>مثال مسار</th><th>آخر ظهور</th><th>تحكم</th></tr></thead>
+            <tbody>${summaryRows || `<tr><td colspan="9"><div class="empty-state"><p>لم تدخل أي بوتات في هذه الفترة</p></div></td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="bots-sub-logs" style="display:${subTab === 'logs' ? 'block' : 'none'};">
+        <div class="analytics-filter-controls">
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <input type="text" class="analytics-search-input" id="ana-bots-search" placeholder="بحث باسم البوت، IP، أو الرابط..." value="${escapeHTML(analyticsState.botsSearch)}">
+            <select class="analytics-sort-select" onchange="analyticsState.botsStatusFilter=this.value; loadAnalyticsBotsTab(1);">
+              <option value="" ${analyticsState.botsStatusFilter === '' ? 'selected' : ''}>كل البوتات</option>
+              <option value="blocked" ${analyticsState.botsStatusFilter === 'blocked' ? 'selected' : ''}>البوتات المحظورة فقط (403)</option>
+              <option value="allowed" ${analyticsState.botsStatusFilter === 'allowed' ? 'selected' : ''}>البوتات المسموحة فقط</option>
+              <option value="malicious_bot" ${analyticsState.botsStatusFilter === 'malicious_bot' ? 'selected' : ''}>تصنيف: خبيثة</option>
+              <option value="good_bot" ${analyticsState.botsStatusFilter === 'good_bot' ? 'selected' : ''}>تصنيف: موثوقة</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>#</th><th>البوت</th><th>الحالة</th><th>عنوان IP</th><th>المسار المطلوب</th><th>السبب</th><th>الوقت</th><th>User-Agent</th></tr></thead>
+            <tbody>${logRows || `<tr><td colspan="8"><div class="empty-state"><p>لا توجد سجلات مطابقة</p></div></td></tr>`}</tbody>
+          </table>
+        </div>
+        ${renderPagination(pag)}
+      </div>
+
+      <div id="bots-sub-rules" style="display:${subTab === 'rules' ? 'block' : 'none'};">
+        <form onsubmit="submitBotRuleForm(event)" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; padding:14px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px;">
+          <select id="rule-type" class="analytics-sort-select">
+            <option value="ip">حظر/سماح IP</option>
+            <option value="ua_pattern">كلمة في User-Agent</option>
+            <option value="bot_name">اسم البوت</option>
+          </select>
+          <input type="text" id="rule-pattern" class="analytics-search-input" placeholder="مثال: 1.2.3.4 أو Bytespider" required>
+          <select id="rule-action" class="analytics-sort-select">
+            <option value="block">منع الدخول (Block 403)</option>
+            <option value="allow">سماح (Allow)</option>
+          </select>
+          <input type="text" id="rule-note" class="analytics-search-input" style="width:180px;" placeholder="سبب أو ملاحظة (اختياري)">
+          <button type="submit" class="btn" style="padding:8px 16px;"><i data-lucide="plus"></i> إضافة قاعدة</button>
+        </form>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>النوع</th><th>القيمة / النمط</th><th>الإجراء</th><th>ملاحظة</th><th>مرات التطبيق</th><th>الحالة</th><th>حذف</th></tr></thead>
+            <tbody>${ruleRows || `<tr><td colspan="7"><div class="empty-state"><p>لا توجد قواعد مخصصة بعد</p></div></td></tr>`}</tbody>
+          </table>
+        </div>
+      </div>`;
+
+    refreshIcons();
+    bindPagination(content, p => loadAnalyticsBotsTab(p));
+
+    var bSearch = document.getElementById('ana-bots-search');
+    if (bSearch) {
+      var bTimer;
+      bSearch.addEventListener('input', e => {
+        clearTimeout(bTimer);
+        bTimer = setTimeout(() => { analyticsState.botsSearch = e.target.value.trim(); loadAnalyticsBotsTab(1); }, 300);
+      });
+    }
+  }).catch(() => { content.innerHTML = `<div class="error-msg">تعذّر تحميل بيانات البوتات والحماية</div>`; });
+}
+
+function saveBotFirewallSettings() {
+  var fd = new FormData();
+  fd.append('bot_guard_enabled', document.getElementById('fw-enabled')?.checked ? '1' : '0');
+  fd.append('bot_block_malicious', document.getElementById('fw-block-malicious')?.checked ? '1' : '0');
+  fd.append('bot_block_scrapers', document.getElementById('fw-block-scrapers')?.checked ? '1' : '0');
+  fd.append('bot_auto_block_on_probe', document.getElementById('fw-auto-probe')?.checked ? '1' : '0');
+  fd.append('bot_rate_limit_per_min', document.getElementById('fw-rate-limit')?.value || '90');
+
+  fetch('api.php?action=save_bot_settings', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => showToast(d.message || 'تم الحفظ', d.success ? 'success' : 'error'));
+}
+
+function quickBotRule(ruleType, pattern, action) {
+  var fd = new FormData();
+  fd.append('rule_type', ruleType);
+  fd.append('pattern', pattern);
+  fd.append('rule_action', action);
+  fd.append('note', action === 'block' ? 'حظر يدوي من لوحة التحكم' : 'سماح يدوي من لوحة التحكم');
+  fetch('api.php?action=save_bot_rule', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم التحديث', d.success ? 'success' : 'error');
+      if (d.success) loadAnalyticsBotsTab(analyticsState.botsPage);
+    });
+}
+
+function submitBotRuleForm(e) {
+  e.preventDefault();
+  var fd = new FormData();
+  fd.append('rule_type', document.getElementById('rule-type').value);
+  fd.append('pattern', document.getElementById('rule-pattern').value.trim());
+  fd.append('rule_action', document.getElementById('rule-action').value);
+  fd.append('note', document.getElementById('rule-note').value.trim());
+  fetch('api.php?action=save_bot_rule', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الحفظ', d.success ? 'success' : 'error');
+      if (d.success) { analyticsState.botsSubTab = 'rules'; loadAnalyticsBotsTab(1); }
+    });
+}
+
+function toggleBotRule(id, isActive) {
+  var fd = new FormData();
+  fd.append('id', id);
+  fd.append('is_active', isActive);
+  fetch('api.php?action=toggle_bot_rule', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => { showToast(d.message || 'تم'); loadAnalyticsBotsTab(1); });
+}
+
+function deleteBotRule(id) {
+  if (!confirm('هل تريد حذف هذه القاعدة؟')) return;
+  var fd = new FormData();
+  fd.append('id', id);
+  fetch('api.php?action=delete_bot_rule', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => { showToast(d.message || 'تم الحذف'); loadAnalyticsBotsTab(1); });
+}
+
+// ===== Tab 6: Human Visitors & Sources Log =====
 function loadAnalyticsVisitsTable(page = 1) {
   analyticsState.visitsPage = page;
   var content = document.getElementById('analytics-tab-content');
   if (!content) return;
 
   var url = buildAnalyticsQuery('analytics_news_tracking') + `&page=${page}&per_page=15`;
-  if (analyticsState.visitsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.visitsSearch)}`;
-  }
+  if (analyticsState.visitsSearch) url += `&search=${encodeURIComponent(analyticsState.visitsSearch)}`;
+  if (analyticsState.visitsTypeFilter) url += `&page_type=${encodeURIComponent(analyticsState.visitsTypeFilter)}`;
 
-  fetch(url)
+  var typeLabels = {
+    home: '<span class="badge" style="background:#dbeafe;color:#1d4ed8;">الرئيسية</span>',
+    article: '<span class="badge" style="background:#fef3c7;color:#b45309;">مقال</span>',
+    short_post: '<span class="badge" style="background:#ede9fe;color:#7c3aed;">شورت</span>',
+    short_link: '<span class="badge" style="background:#e0f2fe;color:#0369a1;">رابط مختصر</span>',
+    category: '<span class="badge">قسم</span>',
+    other: '<span class="badge">أخرى</span>'
+  };
+
+  fetch(url, { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
-      if (!data.success) {
-        content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`;
-        return;
-      }
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
 
-      var summary = data.summary || { total_visits: 0, distinct_countries: 0, distinct_ips: 0 };
-      var rows = '';
-
-      data.visits.forEach(item => {
-        var postDisplay = item.post_title
-          ? `<a href="javascript:void(0)" onclick="urlEditPost(${item.post_id})" style="color:var(--text); font-weight:600;">${escapeHTML(item.post_title)}</a>`
-          : `<span style="color:var(--text-muted); font-size:12px;">مقال غير معرّف</span>`;
-
-        var scBadge = item.short_code
-          ? `<code style="background:var(--brand-50); color:var(--brand-600); padding:2px 6px; border-radius:4px; font-weight:700; font-size:12px; border:1px solid var(--brand-100);">${escapeHTML(item.short_code)}</code>`
-          : '<span style="color:var(--text-faint);">—</span>';
-
-        var geoDisplay = item.country
-          ? `<span style="display:inline-flex; align-items:center; gap:4px; font-weight:600;"><i data-lucide="map-pin" style="width:13px; height:13px; color:var(--brand-600);"></i> ${escapeHTML(item.country)}${item.city ? ' - ' + escapeHTML(item.city) : ''}</span>`
-          : `<span style="color:var(--text-faint); font-size:11px;">غير محدد</span>`;
-
-        var refDisplay = item.referer
-          ? `<span title="${escapeHTML(item.referer)}" style="max-width:180px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:ltr; text-align:right; font-size:12px; color:var(--text-muted);">${escapeHTML(item.referer.replace(/^https?:\/\//, ''))}</span>`
-          : `<span style="color:var(--text-faint); font-size:11px;">مباشر (Direct)</span>`;
-
-        rows += `
-              <tr>
-                <td style="color:var(--text-muted); font-weight:600;">#${item.id}</td>
-                <td>${scBadge}</td>
-                <td style="max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${postDisplay}</td>
-                <td>${geoDisplay}</td>
-                <td>${refDisplay}</td>
-                <td><span class="tracking-ip-badge">${escapeHTML(item.ip_address || '—')}</span></td>
-                <td><span class="tracking-time-badge">${escapeHTML(item.visited_at || '—')}</span></td>
-              </tr>
-            `;
-      });
+      var summary = data.summary || { total_visits: 0, unique_visitors: 0, distinct_countries: 0, distinct_ips: 0 };
+      var rows = (data.visits || []).map(item => `
+        <tr>
+          <td style="color:var(--text-muted);">#${item.id}</td>
+          <td>${typeLabels[item.page_type] || escapeHTML(item.page_type)}</td>
+          <td style="max-width:250px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+            ${item.post_title ? `<a href="javascript:void(0)" onclick="urlEditPost(${item.post_id})" style="font-weight:600;">${escapeHTML(item.post_title)}</a>` : `<span style="direction:ltr;display:inline-block;">${escapeHTML(item.page_url || '/')}</span>`}
+          </td>
+          <td>${escapeHTML(item.source_domain || 'direct')}</td>
+          <td>${item.country ? `${escapeHTML(item.country)}${item.city ? ' - ' + escapeHTML(item.city) : ''}` : '—'}</td>
+          <td>${escapeHTML(item.device_type || '—')} • <small style="color:var(--text-muted);">${escapeHTML(item.browser || '')}</small></td>
+          <td><span class="tracking-ip-badge">${escapeHTML(item.ip_address || '—')}</span></td>
+          <td><span class="tracking-time-badge">${escapeHTML(item.visited_at || '—')}</span></td>
+        </tr>`).join('');
 
       content.innerHTML = `
             <div class="analytics-summary-bar">
-              <div class="analytics-stat-chip">
-                <i data-lucide="footprints" style="color:#2563eb; width:16px; height:16px;"></i>
-                إجمالي زيارات الفترة: <strong>${summary.total_visits.toLocaleString('en')}</strong>
-              </div>
-              <div class="analytics-stat-chip">
-                <i data-lucide="globe" style="color:var(--brand-600); width:16px; height:16px;"></i>
-                الدول المتواجدة: <strong>${summary.distinct_countries}</strong>
-              </div>
-              <div class="analytics-stat-chip">
-                <i data-lucide="users" style="color:#059669; width:16px; height:16px;"></i>
-                عناوين IP الفريدة: <strong>${summary.distinct_ips.toLocaleString('en')}</strong>
-              </div>
+              <div class="analytics-stat-chip"><i data-lucide="users" style="color:#2563eb;"></i> الزوار الفريدون: <strong>${Number(summary.unique_visitors || 0).toLocaleString('en')}</strong></div>
+              <div class="analytics-stat-chip"><i data-lucide="footprints" style="color:var(--brand-600);"></i> إجمالي الزيارات: <strong>${Number(summary.total_visits || 0).toLocaleString('en')}</strong></div>
+              <div class="analytics-stat-chip"><i data-lucide="globe" style="color:#059669;"></i> الدول: <strong>${Number(summary.distinct_countries || 0)}</strong></div>
             </div>
-
             <div class="analytics-filter-controls">
               <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                <input type="text" class="analytics-search-input" id="ana-visits-search" placeholder="بحث بالـ IP، الكود، الدولة، أو الرابط..." value="${escapeHTML(analyticsState.visitsSearch)}">
+                <input type="text" class="analytics-search-input" id="ana-visits-search" placeholder="بحث بالصفحة، المصدر، الدولة، IP..." value="${escapeHTML(analyticsState.visitsSearch)}">
+                <select class="analytics-sort-select" onchange="analyticsState.visitsTypeFilter=this.value; loadAnalyticsVisitsTable(1);">
+                  <option value="" ${analyticsState.visitsTypeFilter === '' ? 'selected' : ''}>كل الصفحات</option>
+                  <option value="home" ${analyticsState.visitsTypeFilter === 'home' ? 'selected' : ''}>الرئيسية</option>
+                  <option value="article" ${analyticsState.visitsTypeFilter === 'article' ? 'selected' : ''}>المقالات</option>
+                  <option value="short_post" ${analyticsState.visitsTypeFilter === 'short_post' ? 'selected' : ''}>المنشورات القصيرة</option>
+                  <option value="short_link" ${analyticsState.visitsTypeFilter === 'short_link' ? 'selected' : ''}>الروابط المختصرة</option>
+                  <option value="category" ${analyticsState.visitsTypeFilter === 'category' ? 'selected' : ''}>الأقسام</option>
+                </select>
               </div>
-
-              <div style="display:flex; align-items:center; gap:8px;">
-                <button class="btn btn-secondary" onclick="exportAnalyticsVisitsCSV()" style="padding:6px 12px; font-size:12.5px;">
-                  <i data-lucide="download"></i> تصدير سجل الزيارات CSV
-                </button>
-              </div>
+              <button class="btn btn-secondary" onclick="exportAnalyticsVisitsCSV()" style="padding:6px 12px; font-size:12.5px;"><i data-lucide="download"></i> تصدير CSV</button>
             </div>
-
             <div class="table-responsive">
               <table>
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>كود المقال</th>
-                    <th>عنوان المقال</th>
-                    <th>الدولة والمدينة</th>
-                    <th>مصدر الإحالة</th>
-                    <th>عنوان IP</th>
-                    <th>وقت الزيارة</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${rows || `<tr><td colspan="7"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد زيارات مسجلة في هذا النطاق الزمني</p></div></td></tr>`}
-                </tbody>
+                <thead><tr><th>#</th><th>النوع</th><th>الصفحة / المقال</th><th>المصدر</th><th>الدولة</th><th>الجهاز والمتصفح</th><th>IP</th><th>الوقت</th></tr></thead>
+                <tbody>${rows || `<tr><td colspan="8"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد زيارات مسجلة في هذه الفترة بعد</p></div></td></tr>`}</tbody>
               </table>
             </div>
-
-            ${renderPagination(data.pagination)}
-          `;
+            ${renderPagination(data.pagination)}`;
       refreshIcons();
-
       bindPagination(content, p => loadAnalyticsVisitsTable(p));
 
-      var searchInput = document.getElementById('ana-visits-search');
-      if (searchInput) {
-        var debounceVisitsTimer;
-        searchInput.addEventListener('input', e => {
-          clearTimeout(debounceVisitsTimer);
-          debounceVisitsTimer = setTimeout(() => {
-            analyticsState.visitsSearch = e.target.value.trim();
-            analyticsState.visitsPage = 1;
-            loadAnalyticsVisitsTable(1);
-          }, 300);
+      var vInp = document.getElementById('ana-visits-search');
+      if (vInp) {
+        var dt;
+        vInp.addEventListener('input', e => {
+          clearTimeout(dt);
+          dt = setTimeout(() => { analyticsState.visitsSearch = e.target.value.trim(); loadAnalyticsVisitsTable(1); }, 300);
         });
       }
     })
-    .catch(() => {
-      content.innerHTML = `<div class="error-msg">تعذّر جلب سجل زيارات المقالات</div>`;
-    });
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر جلب سجل الزيارات</div>`; });
 }
 
 function exportAnalyticsVisitsCSV() {
-  var url = buildAnalyticsQuery('analytics_news_tracking') + '&page=1&per_page=1000';
-  if (analyticsState.visitsSearch) {
-    url += `&search=${encodeURIComponent(analyticsState.visitsSearch)}`;
-  }
-
-  fetch(url)
-    .then(r => r.json())
-    .then(data => {
-      if (!data.success || !data.visits) {
-        showToast('تعذر تصدير البيانات', 'error');
-        return;
-      }
-      var csv = '\uFEFF';
-      csv += 'ID,كود_المقال,عنوان_المقال,الدولة,المدينة,الإحالة,IP,وقت_الزيارة\n';
-      data.visits.forEach(v => {
-        var sc = (v.short_code || '').replace(/"/g, '""');
-        var title = (v.post_title || '').replace(/"/g, '""');
-        var country = (v.country || '').replace(/"/g, '""');
-        var city = (v.city || '').replace(/"/g, '""');
-        var ref = (v.referer || '').replace(/"/g, '""');
-        csv += `"${v.id}","${sc}","${title}","${country}","${city}","${ref}","${v.ip_address || ''}","${v.visited_at || ''}"\n`;
-      });
-
-      var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      var link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.setAttribute('download', `analytics_visits_${analyticsState.range}_${new Date().toISOString().slice(0, 10)}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast('تم تصدير سجل الزيارات بنجاح');
-    })
-    .catch(() => showToast('خطأ أثناء تصدير الملف', 'error'));
+  var url = buildAnalyticsQuery('analytics_news_tracking') + '&page=1&per_page=500';
+  if (analyticsState.visitsSearch) url += `&search=${encodeURIComponent(analyticsState.visitsSearch)}`;
+  if (analyticsState.visitsTypeFilter) url += `&page_type=${encodeURIComponent(analyticsState.visitsTypeFilter)}`;
+  fetch(url).then(r => r.json()).then(data => {
+    if (!data.success || !data.visits) { showToast('تعذر التصدير', 'error'); return; }
+    var csv = '\uFEFFID,النوع,الصفحة,المقال,المصدر,الدولة,الجهاز,المتصفح,IP,الوقت\n';
+    data.visits.forEach(v => {
+      csv += [v.id, v.page_type, v.page_url, v.post_title, v.source_domain, v.country, v.device_type, v.browser, v.ip_address, v.visited_at].map(x => `"${String(x || '').replace(/"/g, '""')}"`).join(',') + '\n';
+    });
+    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    var link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.setAttribute('download', `analytics_visitors_${analyticsState.range}.csv`);
+    document.body.appendChild(link); link.click(); document.body.removeChild(link);
+    showToast('تم تصدير سجل الزوار بنجاح');
+  });
 }
 
-// ===== Tab 4: Categories Performance =====
+// ===== Tab 7: Categories Performance =====
 function loadAnalyticsCategoriesTable() {
   var content = document.getElementById('analytics-tab-content');
   if (!content) return;
 
-  fetch('api.php?action=analytics_categories_table')
+  fetch('api.php?action=analytics_categories_table', { cache: 'no-store' })
     .then(r => r.json())
     .then(data => {
-      if (!data.success) {
-        content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`;
-        return;
-      }
-
-      var rows = '';
-      data.categories.forEach(c => {
-        var headerBadge = c.show_in_header != 0
-          ? '<span class="badge active">ظاهر بالهيدر</span>'
-          : '<span class="badge inactive">مخفي</span>';
-
-        rows += `
+      if (!data.success) { content.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
+      var rows = (data.categories || []).map(c => {
+        var headerBadge = c.show_in_header != 0 ? '<span class="badge active">ظاهر بالهيدر</span>' : '<span class="badge inactive">مخفي</span>';
+        return `
               <tr>
                 <td style="font-weight:700;">#${c.id}</td>
                 <td style="font-weight:700; color:var(--text);">${escapeHTML(c.name)}</td>
                 <td><code style="font-size:12px; color:var(--text-muted);">/${escapeHTML(c.slug)}</code></td>
-                <td style="font-weight:700; color:var(--brand-600);">${(c.posts_count || 0).toLocaleString('en')}</td>
-                <td style="font-weight:700; color:#4f46e5;">${(parseInt(c.total_views, 10) || 0).toLocaleString('en')}</td>
-                <td style="font-weight:600; color:var(--text-muted);">${(c.avg_views || 0).toLocaleString('en')}</td>
-                <td style="font-weight:700; color:#e11d48;">${(c.comments_count || 0).toLocaleString('en')}</td>
+                <td style="font-weight:700; color:var(--brand-600);">${Number(c.posts_count || 0).toLocaleString('en')}</td>
+                <td style="font-weight:800; color:#2563eb;">${Number(c.visits_7d || 0).toLocaleString('en')}</td>
+                <td style="font-weight:700; color:#4f46e5;">${Number(c.total_views || 0).toLocaleString('en')}</td>
+                <td style="font-weight:600; color:var(--text-muted);">${Number(c.avg_views || 0).toLocaleString('en')}</td>
+                <td style="font-weight:700; color:#e11d48;">${Number(c.comments_count || 0).toLocaleString('en')}</td>
                 <td>${headerBadge}</td>
                 <td><span class="badge ${c.status}">${c.status === 'active' ? 'نشط' : 'معطل'}</span></td>
-              </tr>
-            `;
-      });
+              </tr>`;
+      }).join('');
 
       content.innerHTML = `
             <div class="table-responsive">
               <table>
                 <thead>
                   <tr>
-                    <th>ID</th>
-                    <th>اسم القسم</th>
-                    <th>الرابط (Slug)</th>
-                    <th>عدد المقالات</th>
-                    <th>إجمالي المشاهدات</th>
-                    <th>متوسط المشاهدات/مقال</th>
-                    <th>إجمالي التعليقات</th>
-                    <th>الهيدر</th>
-                    <th>الحالة</th>
+                    <th>ID</th><th>اسم القسم</th><th>الرابط (Slug)</th><th>عدد المقالات</th>
+                    <th>زيارات 7 أيام</th><th>إجمالي المشاهدات</th><th>متوسط المشاهدات</th><th>التعليقات</th><th>الهيدر</th><th>الحالة</th>
                   </tr>
                 </thead>
-                <tbody>
-                  ${rows || `<tr><td colspan="9"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد أقسام</p></div></td></tr>`}
-                </tbody>
+                <tbody>${rows || `<tr><td colspan="10"><div class="empty-state"><i data-lucide="inbox"></i><p>لا توجد أقسام</p></div></td></tr>`}</tbody>
               </table>
-            </div>
-          `;
+            </div>`;
       refreshIcons();
     })
-    .catch(() => {
-      content.innerHTML = `<div class="error-msg">تعذّر جلب إحصائيات الأقسام</div>`;
-    });
+    .catch(() => { content.innerHTML = `<div class="error-msg">تعذّر جلب إحصائيات الأقسام</div>`; });
 }
 
 // ---------- Posts ----------
