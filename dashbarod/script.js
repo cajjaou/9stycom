@@ -3630,6 +3630,15 @@ function syncJanabioBanners(btn) {
     });
 }
 
+function fillJanabioAffiliateBannerUrl() {
+  var inp = document.getElementById('banner-url');
+  var code = window.__janabioAffiliateCode || 'JBDFAE3B';
+  if (inp) {
+    inp.value = code ? ('https://ma.janabio.com/?ref=' + encodeURIComponent(code)) : 'https://ma.janabio.com/';
+    inp.focus();
+  }
+}
+
 function renderBanners(container) {
   container.innerHTML = `<div class="card"><div class="loader-shimmer" style="height:80px;"></div></div>`;
 
@@ -3638,6 +3647,9 @@ function renderBanners(container) {
     .then(data => {
       if (!data.success) { container.innerHTML = `<div class="error-msg">${escapeHTML(data.message)}</div>`; return; }
       var stats = data.stats || { total_clicks: 0, total_unique_ips: 0, top_banner: '—' };
+      var affCode = data.affiliate_code !== undefined ? data.affiliate_code : 'JBDFAE3B';
+      window.__janabioAffiliateCode = affCode;
+      var affUrl = affCode ? `https://ma.janabio.com/?ref=${encodeURIComponent(affCode)}` : 'https://ma.janabio.com/';
       var rows = '';
 
       (data.banners || []).forEach(b => {
@@ -3704,7 +3716,14 @@ function renderBanners(container) {
 
         <div class="card">
           <div class="card-header" style="flex-wrap:wrap;gap:10px;">
-            <h2>البنرات المخصصة <span style="color:var(--text-muted);font-size:13px;">(${(data.banners || []).length})</span></h2>
+            <div>
+              <h2>البنرات المخصصة <span style="color:var(--text-muted);font-size:13px;">(${(data.banners || []).length})</span></h2>
+              <div style="font-size:12px; color:var(--text-muted); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <span>🔗 رابط أفلييت JanaBio المفعّل:</span>
+                <code style="background:var(--brand-50); color:var(--brand-600); padding:2px 8px; border-radius:6px; font-weight:700; direction:ltr;">${escapeHTML(affUrl)}</code>
+                <a href="javascript:void(0)" onclick="settingsActiveTab='apis'; loadSection('settings');" style="font-size:11.5px; color:var(--info); text-decoration:underline;">تغيير الكود</a>
+              </div>
+            </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary" onclick="syncJanabioBanners(this)"><i data-lucide="refresh-cw"></i> جلب منتجات JanaBio</button>
               <button class="btn" onclick="showAddBannerModal()"><i data-lucide="plus"></i> بنر جديد</button>
@@ -4145,6 +4164,14 @@ function renderSettings(container) {
                 <div class="form-group">
                   <label>JanaBio API Secret</label>
                   <input type="text" name="janabio_api_secret" class="form-control" value="${escapeHTML(s.janabio_api_secret || '')}">
+                </div>
+                <div class="form-group" style="grid-column:1/-1;">
+                  <label>كود الأفلييت (JanaBio Affiliate Code — ref)</label>
+                  <input type="text" name="janabio_affiliate_code" id="janabio-aff-code-input" class="form-control" value="${escapeHTML(s.janabio_affiliate_code !== undefined ? s.janabio_affiliate_code : 'JBDFAE3B')}" placeholder="JBDFAE3B" oninput="const p=document.getElementById('janabio-aff-preview'); if(p){ const v=this.value.trim(); p.textContent = v ? ('https://ma.janabio.com/?ref=' + encodeURIComponent(v)) : 'https://ma.janabio.com/'; }">
+                  <small style="font-size:12px; color:var(--text-muted); display:block; margin-top:6px;">
+                    يُضاف تلقائياً لجميع روابط منتجات وبنرات JanaBio:
+                    <code id="janabio-aff-preview" style="direction:ltr; display:inline-block; background:var(--surface); padding:2px 8px; border-radius:6px; border:1px solid var(--border); font-weight:700; color:var(--brand-600);">https://ma.janabio.com/?ref=${escapeHTML(encodeURIComponent(s.janabio_affiliate_code !== undefined ? s.janabio_affiliate_code : 'JBDFAE3B'))}</code>
+                  </small>
                 </div>
               </div>
             </div>

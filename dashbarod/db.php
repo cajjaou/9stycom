@@ -231,6 +231,7 @@ try {
         'color_grad_start'    => '#f7e46a',
         'color_grad_mid'      => '#f1d025',
         'color_grad_end'      => '#d4b01e',
+        'janabio_affiliate_code' => 'JBDFAE3B',
     ];
     $chk = $pdo->prepare("SELECT 1 FROM settings WHERE setting_key = ? LIMIT 1");
     $ins = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?)");
@@ -713,6 +714,7 @@ function ja_get_theme_defaults(): array
         'color_grad_start'    => '#f7e46a',
         'color_grad_mid'      => '#f1d025',
         'color_grad_end'      => '#d4b01e',
+        'janabio_affiliate_code' => 'JBDFAE3B',
     ];
 }
 

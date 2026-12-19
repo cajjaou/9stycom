@@ -406,6 +406,14 @@ function get_db(): PDO
             require_once __DIR__ . '/bot-guard.php';
             bot_guard_ensure_schema($pdo);
         }
+        try {
+            $chkAff = $pdo->prepare("SELECT 1 FROM settings WHERE setting_key = 'janabio_affiliate_code' LIMIT 1");
+            $chkAff->execute();
+            if (!$chkAff->fetch()) {
+                $pdo->prepare("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('janabio_affiliate_code', 'JBDFAE3B')")->execute();
+            }
+        } catch (PDOException $ex) {
+        }
     }
     return $pdo;
 }

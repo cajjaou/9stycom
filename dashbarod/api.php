@@ -3316,6 +3316,14 @@ try {
             ];
         }
 
+        $affCode = janabio_get_affiliate_code();
+        foreach ($banners as &$bItem) {
+            if (!empty($bItem['url'])) {
+                $bItem['url'] = janabio_append_affiliate_ref((string) $bItem['url'], $affCode);
+            }
+        }
+        unset($bItem);
+
         usort($banners, function ($a, $b) {
             $cmp = ((int)$b['total_clicks']) <=> ((int)$a['total_clicks']);
             return $cmp !== 0 ? $cmp : strcmp((string)$b['id'], (string)$a['id']);
@@ -3351,6 +3359,7 @@ try {
         echo json_encode([
             'success' => true,
             'banners' => $pagedBanners,
+            'affiliate_code' => $affCode,
             'stats' => $stats,
             'pagination' => ['page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => $total_pages],
         ]);
@@ -3428,6 +3437,9 @@ try {
                 echo json_encode(['success' => false, 'message' => 'اسم البنر والرابط حقول إجبارية.']);
                 exit;
             }
+
+            require_once __DIR__ . '/../janabio-products.php';
+            $url = janabio_append_affiliate_ref($url);
 
             // Image handling (can upload file or use text input URL)
             $image = handle_image_upload('image');
@@ -3685,6 +3697,7 @@ try {
                     'janabio_api_url' => $allSettings['janabio_api_url'] ?? '',
                     'janabio_api_key' => $allSettings['janabio_api_key'] ?? '',
                     'janabio_api_secret' => $allSettings['janabio_api_secret'] ?? '',
+                    'janabio_affiliate_code' => array_key_exists('janabio_affiliate_code', $allSettings) ? $allSettings['janabio_affiliate_code'] : 'JBDFAE3B',
                     'resend_api_key' => $allSettings['resend_api_key'] ?? '',
                     'resend_from_email' => $allSettings['resend_from_email'] ?? '',
                     'resend_from_name' => $allSettings['resend_from_name'] ?? '',
@@ -3717,6 +3730,7 @@ try {
                 'janabio_api_url',
                 'janabio_api_key',
                 'janabio_api_secret',
+                'janabio_affiliate_code',
                 'resend_api_key',
                 'resend_from_email',
                 'resend_from_name',

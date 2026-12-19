@@ -136,9 +136,10 @@ if (!empty($guard['is_human'])) {
     }
 }
 
-// --- 4) Redirect l URL l7a9i9i dyal produit, b UTM tracking ---
+// --- 4) Redirect l URL l7a9i9i dyal produit, b affiliate ref + UTM tracking ---
 $campaign = $postId ? 'post_' . $postId : 'feed';
-$targetUrl = $product['url'] . (str_contains($product['url'], '?') ? '&' : '?')
+$baseUrl = janabio_append_affiliate_ref((string) $product['url']);
+$targetUrl = $baseUrl . (str_contains($baseUrl, '?') ? '&' : '?')
     . http_build_query([
         'utm_source'   => '9sty',
         'utm_medium'   => 'banner',

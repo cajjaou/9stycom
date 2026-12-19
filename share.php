@@ -117,7 +117,11 @@ if ($target_url) {
         }
     }
 
-    // 🔹 تحويل الزائر إلى الرابط المستهدف
+    // 🔹 تحويل الزائر إلى الرابط المستهدف (مع إضافة كود أفلييت JanaBio لأي رابط تابع لها)
+    if (!$is_post && file_exists(__DIR__ . '/janabio-products.php')) {
+        require_once __DIR__ . '/janabio-products.php';
+        $target_url = janabio_append_affiliate_ref((string) $target_url);
+    }
     header("Location: " . $target_url, true, 302);
     exit;
 

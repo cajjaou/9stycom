@@ -524,9 +524,15 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
                 placeholder="https://example.com/image.png">
             </div>
             <div class="form-group">
-              <label>رابط التوجيه</label>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                <label style="margin:0;">رابط التوجيه</label>
+                <button type="button" class="btn btn-secondary" style="padding:3px 10px; font-size:11.5px;" onclick="fillJanabioAffiliateBannerUrl()">
+                  <i data-lucide="link"></i> رابط متجر JanaBio أفلييت
+                </button>
+              </div>
               <input type="text" name="url" id="banner-url" class="form-control" required
-                placeholder="https://janabio.com/promo">
+                placeholder="https://ma.janabio.com/?ref=JBDFAE3B">
+              <small style="font-size:11px; color:var(--text-muted); display:block; margin-top:4px;">أي رابط خاص بـ JanaBio يُضاف إليه كود الأفلييت <code>?ref=...</code> تلقائياً.</small>
             </div>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
               <div class="form-group">

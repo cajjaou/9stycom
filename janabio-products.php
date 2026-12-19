@@ -24,6 +24,59 @@ define('JANABIO_API_SECRET', $janabio_api_secret);
 
 define('JANABIO_CACHE_FILE', __DIR__ . '/cache/janabio_products.json');
 define('JANABIO_CACHE_TTL', 1800); // 30 minutes f seconds
+define('JANABIO_DEFAULT_AFFILIATE_CODE', 'JBDFAE3B');
+
+/**
+ * Get configured JanaBio affiliate ref code from settings (defaults to JBDFAE3B).
+ */
+function janabio_get_affiliate_code(): string
+{
+    $all = function_exists('get_all_settings') ? get_all_settings() : [];
+    if (is_array($all) && array_key_exists('janabio_affiliate_code', $all)) {
+        return trim((string) $all['janabio_affiliate_code']);
+    }
+    return JANABIO_DEFAULT_AFFILIATE_CODE;
+}
+
+/**
+ * Append/update ?ref=<code> on any janabio.com / *.janabio.com URL.
+ */
+function janabio_append_affiliate_ref(string $url, ?string $refCode = null): string
+{
+    $url = trim($url);
+    if ($url === '') {
+        return $url;
+    }
+    $code = $refCode !== null ? trim($refCode) : janabio_get_affiliate_code();
+    if ($code === '') {
+        return $url;
+    }
+
+    $parts = @parse_url($url);
+    if (!is_array($parts) || empty($parts['host'])) {
+        return $url;
+    }
+    $host = strtolower($parts['host']);
+    $isJanabio = ($host === 'janabio.com' || str_ends_with($host, '.janabio.com'));
+    if (!$isJanabio) {
+        return $url;
+    }
+
+    $query = [];
+    if (!empty($parts['query'])) {
+        parse_str($parts['query'], $query);
+    }
+    $query['ref'] = $code;
+
+    $scheme = isset($parts['scheme']) ? ($parts['scheme'] . '://') : 'https://';
+    $user = isset($parts['user']) ? $parts['user'] . (isset($parts['pass']) ? ':' . $parts['pass'] : '') . '@' : '';
+    $port = isset($parts['port']) ? ':' . $parts['port'] : '';
+    $path = $parts['path'] ?? '/';
+    $qs = http_build_query($query);
+    $frag = isset($parts['fragment']) ? '#' . $parts['fragment'] : '';
+
+    return $scheme . $user . $parts['host'] . $port . $path . ($qs !== '' ? '?' . $qs : '') . $frag;
+}
 
 /**
  * Kayjib les produits, mn cache ila mazal saleh, wla mn API ila khass refresh.
@@ -70,6 +123,15 @@ function get_janabio_products(bool $inStockOnly = true): array
         $products = array_values(array_filter($products, fn($p) => !empty($p['in_stock'])));
     }
 
+    // Ensure every JanaBio product URL carries the active affiliate ?ref= code (even cached ones)
+    $affCode = janabio_get_affiliate_code();
+    foreach ($products as &$prod) {
+        if (!empty($prod['url'])) {
+            $prod['url'] = janabio_append_affiliate_ref((string) $prod['url'], $affCode);
+        }
+    }
+    unset($prod);
+
     // 3) Retrieve active custom banners from 9s_custom_banners
     try {
         $pdo = get_db();
@@ -85,7 +147,7 @@ function get_janabio_products(bool $inStockOnly = true): array
                 'id'          => !empty($row['slug']) ? $row['slug'] : ('cb_' . $row['id']),
                 'name'        => $row['name'],
                 'image'       => $img,
-                'url'         => $row['url'],
+                'url'         => janabio_append_affiliate_ref((string) $row['url'], $affCode),
                 'price'       => $hasPrice ? $row['price'] : null,
                 'promo_price' => $hasPrice ? $row['promo_price'] : null,
                 'in_stock'    => true, // Custom banners are always considered in stock
@@ -171,7 +233,7 @@ function janabio_normalize_products(array $raw): array
             'slug'              => $slug,
             'name'              => $item['title'] ?? ($item['name'] ?? ''),
             'image'             => $img,
-            'url'               => 'https://janabio.com/item/' . rawurlencode($urlSegment),
+            'url'               => janabio_append_affiliate_ref('https://janabio.com/item/' . rawurlencode($urlSegment)),
             'price'             => $item['price'] ?? null,
             'promo_price'       => $item['promo_price'] ?? null, // ila kayn, houwa taman qbel tkhfid (barré)
             'in_stock'          => (int)($item['stock'] ?? 0) > 0,
