@@ -146,7 +146,7 @@ var SECTION_META = {
   shortlinks: { title: 'الروابط المختصرة', subtitle: 'إدارة الروابط المخصصة' },
   shares: { title: 'تتبع المشاركات (SI)', subtitle: 'عدد المشاركات والزيارات القادمة عبر كل رمز مشاركة' },
   apilogs: { title: 'سجل عمليات API', subtitle: 'مراقبة وتدقيق جميع طلبات التكامل الخارجي (n8n / REST)' },
-  settings: { title: 'إعدادات التتبع', subtitle: 'Analytics, Pixel & SEO' },
+  settings: { title: 'الإعدادات و APIs', subtitle: 'فصل كامل بين إعدادات الموقع، SEO، التتبع، الـ APIs، والألوان' },
   trash: { title: 'سلة المهملات', subtitle: 'العناصر المحذوفة — استعادتها أو حذفها نهائياً' }
 };
 
@@ -3884,172 +3884,323 @@ function renderShortLinks(container, page = 1) {
     .catch(() => { container.innerHTML = `<div class="error-msg">تعذّر الجلب</div>`; });
 }
 // ---------- Settings ----------
+var settingsActiveTab = 'site'; // 'site' | 'seo' | 'tracking' | 'apis' | 'appearance'
+
+function switchSettingsTab(tab) {
+  settingsActiveTab = tab;
+  document.querySelectorAll('.settings-tab-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  document.querySelectorAll('.settings-tab-panel').forEach(panel => {
+    panel.style.display = panel.dataset.tab === tab ? 'block' : 'none';
+  });
+}
+
+function previewSettingsImage(input, previewId, fileNameId, urlInputName) {
+  const file = input.files && input.files[0];
+  const nameEl = document.getElementById(fileNameId);
+  const prevEl = document.getElementById(previewId);
+  if (!file) {
+    if (nameEl) nameEl.textContent = 'لم يتم اختيار ملف جديد';
+    return;
+  }
+  if (nameEl) nameEl.textContent = file.name + ' (' + Math.round(file.size / 1024) + ' KB)';
+  const reader = new FileReader();
+  reader.onload = function (ev) {
+    if (prevEl) {
+      prevEl.innerHTML = `<img src="${ev.target.result}" alt="Preview">`;
+    }
+  };
+  reader.readAsDataURL(file);
+  if (urlInputName) {
+    const urlInp = document.querySelector(`#form-settings input[name="${urlInputName}"]`);
+    if (urlInp) urlInp.dataset.pendingFile = '1';
+  }
+}
+
+function syncJanabioFromSettings(btn) {
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = 'جارٍ المزامنة...';
+  fetch('api.php?action=sync_janabio_products', { method: 'POST' })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      showToast(d.message || (d.success ? 'تمت المزامنة' : 'فشلت المزامنة'), d.success ? 'success' : 'error');
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      showToast('تعذّر الاتصال بـ JanaBio API', 'error');
+    });
+}
+
 function renderSettings(container) {
   container.innerHTML = '<div class="card"><div class="loader-shimmer" style="height:120px;"></div></div>';
 
   Promise.all([
-    fetch('api.php?action=get_settings').then(r => r.json()),
-    fetch('api.php?action=get_color_settings').then(r => r.json())
+    fetch('api.php?action=get_settings', { cache: 'no-store' }).then(r => r.json()),
+    fetch('api.php?action=get_color_settings', { cache: 'no-store' }).then(r => r.json())
   ]).then(([data, colorsData]) => {
     if (!data.success) { container.innerHTML = `<div class="error-msg">${escapeHTML(data.message)}</div>`; return; }
     const s = data.settings;
     const colors = (colorsData && colorsData.success && colorsData.colors) ? colorsData.colors : {};
+    const activeTab = settingsActiveTab || 'site';
+
+    const logoSrc = s.site_logo || 'https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg';
+    const seoImgSrc = s.default_seo_image || 'https://cdn.9sty.com/uploads/no-images-news.webp';
+
+    const tabs = [
+      { id: 'site', icon: 'globe', label: 'إعدادات الموقع واللوجو' },
+      { id: 'seo', icon: 'search', label: 'إعدادات SEO والمشاركة' },
+      { id: 'apis', icon: 'plug', label: 'إعدادات الـ APIs' },
+      { id: 'tracking', icon: 'bar-chart-3', label: 'أكواد التتبع والإعلانات' },
+      { id: 'appearance', icon: 'palette', label: 'الألوان والمظهر' }
+    ];
 
     container.innerHTML = `
       <div class="card">
-        <div class="card-header"><h2>إعدادات الموقع والتتبع والألوان</h2></div>
-        <form id="form-settings" onsubmit="saveSettings(event)">
+        <div class="card-header" style="flex-wrap:wrap; gap:10px;">
+          <h2>إعدادات الموقع والـ APIs و SEO</h2>
+        </div>
 
-          <!-- 🎨 COLORS -->
-          <div style="background:var(--brand-50); border:1px solid var(--brand-100); border-radius:14px; padding:20px; margin-bottom:24px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
-              <h3 style="font-size:15px; font-weight:800; color:var(--brand-600); margin:0; display:flex; align-items:center; gap:8px;">
-                <i data-lucide="palette"></i> الألوان والمظهر
-              </h3>
-              <button type="button" onclick="resetThemeColors()" class="btn btn-secondary" style="padding:6px 14px; font-size:12.5px;">
-                <i data-lucide="rotate-ccw"></i> استرجاع الافتراضي
-              </button>
-            </div>
-            <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 16px; line-height:1.6;">
-              غيّر ألوان اللوحة مباشرة — تُطبَّق فوراً عند التغيير. محفوظة في جدول <code>ja_settings</code>.
-            </p>
-            <div id="color-pickers-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px;">
-              ${renderColorSection(colors)}
-            </div>
-          </div>
+        <div class="analytics-tabs" style="margin-bottom:20px;">
+          ${tabs.map(t => `
+            <button type="button" class="analytics-tab-btn settings-tab-btn ${activeTab === t.id ? 'active' : ''}" data-tab="${t.id}" onclick="switchSettingsTab('${t.id}')">
+              <i data-lucide="${t.icon}"></i> ${t.label}
+            </button>`).join('')}
+        </div>
 
-          <!-- ⚙️ EXISTING SETTINGS (SEO, tracking, etc) -->
-          <h3 style="font-size:14px; font-weight:700; margin-bottom:14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
-            <i data-lucide="globe"></i> الهوية و SEO
-          </h3>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
-            <div class="form-group">
-              <label>اسم الموقع (site_name)</label>
-              <input type="text" name="site_name" class="form-control" value="${escapeHTML(s.site_name || '')}" placeholder="9sty.com">
-            </div>
-            <div class="form-group">
-              <label>عنوان الموقع (site_title)</label>
-              <input type="text" name="site_title" class="form-control" value="${escapeHTML(s.site_title || '')}" placeholder="أخبار المغرب">
-            </div>
-            <div class="form-group">
-              <label>رابط الموقع</label>
-              <input type="url" name="site_url" class="form-control" value="${escapeHTML(s.site_url || '')}" placeholder="https://9sty.com">
-            </div>
-            <div class="form-group">
-              <label>البريد الإلكتروني للتواصل</label>
-              <input type="email" name="contact_email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="contact@9sty.com">
-            </div>
-            <div class="form-group" style="grid-column:1/-1;">
-              <label>وصف الموقع (SEO)</label>
-              <textarea name="site_description" class="form-control" rows="2">${escapeHTML(s.site_description || '')}</textarea>
-            </div>
-            <div class="form-group">
-              <label>الكلمات المفتاحية (Keywords)</label>
-              <input type="text" name="site_keywords" class="form-control" value="${escapeHTML(s.site_keywords || '')}">
-            </div>
-            <div class="form-group">
-              <label>الاستهداف / التخصص (Target)</label>
-              <input type="text" name="target" class="form-control" value="${escapeHTML(s.target || '')}">
-            </div>
-            <div class="form-group">
-              <label>شعار الموقع (URL)</label>
-              <input type="url" name="site_logo" class="form-control" value="${escapeHTML(s.site_logo || '')}">
-            </div>
-            <div class="form-group">
-              <label>صورة المشاركة الافتراضية</label>
-              <input type="url" name="default_seo_image" class="form-control" value="${escapeHTML(s.default_seo_image || '')}">
-            </div>
-          </div>
+        <form id="form-settings" onsubmit="saveSettings(event)" enctype="multipart/form-data">
 
-          <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
-            <i data-lucide="mail"></i> إعدادات البريد الإلكتروني (Resend API)
-          </h3>
-          <div id="resend-status-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2); margin-bottom:14px; font-size:13px;">
-            <span id="resend-status-text" style="color:var(--text-muted);">جارٍ فحص حالة Resend API...</span>
-            <button type="button" class="btn btn-secondary" onclick="checkResendStatus()" style="padding:6px 12px; font-size:12px; white-space:nowrap;">
-              <i data-lucide="activity"></i> فحص الحالة الآن
-            </button>
-          </div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:14px;">
-            <div class="form-group" style="grid-column:1/-1;">
-              <label>Resend API Key</label>
-              <input type="text" name="resend_api_key" class="form-control" value="${escapeHTML(s.resend_api_key || '')}" placeholder="re_xxxxxxxxxxxxxxxxx">
+          <!-- ========== TAB 1: SITE IDENTITY, LOGO & SOCIAL ========== -->
+          <div class="settings-tab-panel" data-tab="site" style="display:${activeTab === 'site' ? 'block' : 'none'};">
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="globe"></i> معلومات الموقع الأساسية</h3>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group">
+                  <label>اسم الموقع (site_name)</label>
+                  <input type="text" name="site_name" class="form-control" value="${escapeHTML(s.site_name || '')}" placeholder="9sty.com">
+                </div>
+                <div class="form-group">
+                  <label>عنوان الموقع (site_title)</label>
+                  <input type="text" name="site_title" class="form-control" value="${escapeHTML(s.site_title || '')}" placeholder="أخبار المغرب">
+                </div>
+                <div class="form-group">
+                  <label>رابط الموقع</label>
+                  <input type="url" name="site_url" class="form-control" value="${escapeHTML(s.site_url || '')}" placeholder="https://9sty.com">
+                </div>
+                <div class="form-group">
+                  <label>البريد الإلكتروني للتواصل</label>
+                  <input type="email" name="contact_email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="contact@9sty.com">
+                </div>
+              </div>
             </div>
-            <div class="form-group">
-              <label>البريد المرسِل (From Email)</label>
-              <input type="email" name="resend_from_email" class="form-control" value="${escapeHTML(s.resend_from_email || '')}" placeholder="noreply@9sty.com">
+
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="image"></i> شعار الموقع (Logo)</h3>
+              <div class="settings-media-box">
+                <div class="settings-media-preview" id="preview-site-logo">
+                  <img src="${escapeHTML(logoSrc)}" alt="Site Logo" onerror="this.style.display='none'">
+                </div>
+                <div style="flex:1; min-width:240px;">
+                  <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                    <label class="settings-file-btn" for="input-site-logo-file">
+                      <i data-lucide="upload"></i> اختيار ملف الشعار (Select File)
+                    </label>
+                    <input type="file" id="input-site-logo-file" name="site_logo_file" accept="image/*,.svg" style="display:none;" onchange="previewSettingsImage(this, 'preview-site-logo', 'site-logo-filename', 'site_logo')">
+                    <span class="settings-file-name" id="site-logo-filename">PNG, JPG, WEBP, GIF أو SVG (بحد أقصى 5MB)</span>
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label style="font-size:12px; color:var(--text-muted);">أو رابط الشعار المباشر (اختياري — يتحدث تلقائياً عند رفع ملف)</label>
+                    <input type="url" name="site_logo" class="form-control" value="${escapeHTML(s.site_logo || '')}" placeholder="https://cdn.9sty.com/uploads/..." oninput="const img=document.querySelector('#preview-site-logo img'); if(img && this.value) { img.src=this.value; img.style.display='block'; }">
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="form-group">
-              <label>اسم المرسِل (From Name)</label>
-              <input type="text" name="resend_from_name" class="form-control" value="${escapeHTML(s.resend_from_name || '')}" placeholder="أخبار المغرب - 9sty.com">
-            </div>
-            <div class="form-group">
-              <label>إرسال بريد شكر تلقائي عند التعليق</label>
-              <select name="resend_comment_thankyou_enabled" class="form-control">
-                <option value="1" ${(s.resend_comment_thankyou_enabled || '1') === '1' ? 'selected' : ''}>مفعّل (إرسال تلقائي)</option>
-                <option value="0" ${s.resend_comment_thankyou_enabled === '0' ? 'selected' : ''}>معطّل</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label>الحد اليومي للإرسال (Resend Daily Quota)</label>
-              <input type="number" name="resend_daily_limit" min="1" max="50000" class="form-control" value="${escapeHTML(s.resend_daily_limit || '100')}" placeholder="100">
-            </div>
-            <div class="form-group" style="display:flex; align-items:flex-end; gap:8px;">
-              <input type="email" id="resend-test-email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="بريد للاختبار...">
-              <button type="button" class="btn btn-secondary" onclick="testResendEmail()" style="white-space:nowrap;">
-                <i data-lucide="send"></i> اختبار الإرسال
-              </button>
+
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="share-2"></i> شبكات التواصل الاجتماعي</h3>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group"><label>Facebook</label><input type="url" name="social_facebook" class="form-control" value="${escapeHTML(s.social_facebook || '')}"></div>
+                <div class="form-group"><label>X / Twitter</label><input type="url" name="social_twitter" class="form-control" value="${escapeHTML(s.social_twitter || '')}"></div>
+                <div class="form-group"><label>Instagram</label><input type="url" name="social_instagram" class="form-control" value="${escapeHTML(s.social_instagram || '')}"></div>
+                <div class="form-group"><label>YouTube</label><input type="url" name="social_youtube" class="form-control" value="${escapeHTML(s.social_youtube || '')}"></div>
+                <div class="form-group"><label>Telegram</label><input type="url" name="social_telegram" class="form-control" value="${escapeHTML(s.social_telegram || '')}"></div>
+                <div class="form-group"><label>WhatsApp</label><input type="url" name="social_whatsapp" class="form-control" value="${escapeHTML(s.social_whatsapp || '')}"></div>
+              </div>
             </div>
           </div>
 
-          <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
-            <i data-lucide="plug"></i> إعدادات JanaBio API
-          </h3>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
-            <div class="form-group" style="grid-column:1/-1;">
-              <label>JanaBio API URL</label>
-              <input type="url" name="janabio_api_url" class="form-control" value="${escapeHTML(s.janabio_api_url || '')}" placeholder="https://janabio.com/team/api/products/read">
+          <!-- ========== TAB 2: SEO & OG IMAGE ========== -->
+          <div class="settings-tab-panel" data-tab="seo" style="display:${activeTab === 'seo' ? 'block' : 'none'};">
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="search"></i> إعدادات محركات البحث (SEO)</h3>
+              <div class="form-group">
+                <label>وصف الموقع لمحركات البحث (Meta Description)</label>
+                <textarea name="site_description" class="form-control" rows="3" placeholder="وصف مختصر يظهر في نتائج بحث جوجل...">${escapeHTML(s.site_description || '')}</textarea>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group">
+                  <label>الكلمات المفتاحية (Keywords)</label>
+                  <input type="text" name="site_keywords" class="form-control" value="${escapeHTML(s.site_keywords || '')}" placeholder="أخبار، المغرب، اقتصاد...">
+                </div>
+                <div class="form-group">
+                  <label>الاستهداف / التخصص (Target)</label>
+                  <input type="text" name="target" class="form-control" value="${escapeHTML(s.target || '')}" placeholder="المغرب">
+                </div>
+              </div>
             </div>
-            <div class="form-group">
-              <label>JanaBio API Key</label>
-              <input type="text" name="janabio_api_key" class="form-control" value="${escapeHTML(s.janabio_api_key || '')}">
-            </div>
-            <div class="form-group">
-              <label>JanaBio API Secret</label>
-              <input type="text" name="janabio_api_secret" class="form-control" value="${escapeHTML(s.janabio_api_secret || '')}">
+
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="image-plus"></i> صورة المشاركة الافتراضية (OpenGraph / SEO Image)</h3>
+              <div class="settings-media-box">
+                <div class="settings-media-preview" id="preview-seo-image">
+                  <img src="${escapeHTML(seoImgSrc)}" alt="SEO Image" onerror="this.style.display='none'">
+                </div>
+                <div style="flex:1; min-width:240px;">
+                  <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+                    <label class="settings-file-btn" for="input-seo-image-file">
+                      <i data-lucide="upload"></i> اختيار صورة المشاركة (Select File)
+                    </label>
+                    <input type="file" id="input-seo-image-file" name="default_seo_image_file" accept="image/*" style="display:none;" onchange="previewSettingsImage(this, 'preview-seo-image', 'seo-image-filename', 'default_seo_image')">
+                    <span class="settings-file-name" id="seo-image-filename">تظهر عند مشاركة رابط الصفحة الرئيسية في فيسبوك وواتساب</span>
+                  </div>
+                  <div class="form-group" style="margin-bottom:0;">
+                    <label style="font-size:12px; color:var(--text-muted);">أو رابط الصورة المباشر (اختياري)</label>
+                    <input type="url" name="default_seo_image" class="form-control" value="${escapeHTML(s.default_seo_image || '')}" placeholder="https://cdn.9sty.com/uploads/..." oninput="const img=document.querySelector('#preview-seo-image img'); if(img && this.value) { img.src=this.value; img.style.display='block'; }">
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
-            <i data-lucide="bar-chart-3"></i> أكواد التتبع والإعلانات
-          </h3>
-          <div class="form-group">
-            <label>📊 Google Analytics</label>
-            <input type="text" name="google_analytics_id" class="form-control" value="${escapeHTML(s.google_analytics_id || '')}" placeholder="G-XXXXX">
-          </div>
-          <div class="form-group">
-            <label>🎯 Facebook Pixel</label>
-            <input type="text" name="facebook_pixel_id" class="form-control" value="${escapeHTML(s.facebook_pixel_id || '')}" placeholder="1234567890">
-          </div>
-          <div class="form-group">
-            <label>كود AdSense العام (adsense_code)</label>
-            <textarea name="adsense_code" class="form-control" rows="2">${escapeHTML(s.adsense_code || '')}</textarea>
+          <!-- ========== TAB 3: EXTERNAL APIS (RESEND + JANABIO + REST API) ========== -->
+          <div class="settings-tab-panel" data-tab="apis" style="display:${activeTab === 'apis' ? 'block' : 'none'};">
+            <div class="settings-section-card">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                <h3 class="settings-section-title" style="margin:0;"><i data-lucide="mail"></i> Resend Email API (البريد الإلكتروني)</h3>
+                <button type="button" class="btn btn-secondary" onclick="checkResendStatus()" style="padding:6px 12px; font-size:12px; white-space:nowrap;">
+                  <i data-lucide="activity"></i> فحص الحالة الآن
+                </button>
+              </div>
+              <div id="resend-status-box" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--surface); margin-bottom:14px; font-size:13px;">
+                <span id="resend-status-text" style="color:var(--text-muted);">جارٍ فحص حالة Resend API...</span>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group" style="grid-column:1/-1;">
+                  <label>Resend API Key</label>
+                  <input type="text" name="resend_api_key" class="form-control" value="${escapeHTML(s.resend_api_key || '')}" placeholder="re_xxxxxxxxxxxxxxxxx">
+                </div>
+                <div class="form-group">
+                  <label>البريد المرسِل (From Email)</label>
+                  <input type="email" name="resend_from_email" class="form-control" value="${escapeHTML(s.resend_from_email || '')}" placeholder="noreply@9sty.com">
+                </div>
+                <div class="form-group">
+                  <label>اسم المرسِل (From Name)</label>
+                  <input type="text" name="resend_from_name" class="form-control" value="${escapeHTML(s.resend_from_name || '')}" placeholder="أخبار المغرب - 9sty.com">
+                </div>
+                <div class="form-group">
+                  <label>إرسال بريد شكر تلقائي عند التعليق</label>
+                  <select name="resend_comment_thankyou_enabled" class="form-control">
+                    <option value="1" ${(s.resend_comment_thankyou_enabled || '1') === '1' ? 'selected' : ''}>مفعّل (إرسال تلقائي)</option>
+                    <option value="0" ${s.resend_comment_thankyou_enabled === '0' ? 'selected' : ''}>معطّل</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>الحد اليومي للإرسال (Resend Daily Quota)</label>
+                  <input type="number" name="resend_daily_limit" min="1" max="50000" class="form-control" value="${escapeHTML(s.resend_daily_limit || '100')}" placeholder="100">
+                </div>
+                <div class="form-group" style="grid-column:1/-1; display:flex; align-items:flex-end; gap:8px;">
+                  <div style="flex:1;">
+                    <label>اختبار إرسال رسالة عبر Resend</label>
+                    <input type="email" id="resend-test-email" class="form-control" value="${escapeHTML(s.contact_email || '')}" placeholder="بريد للاختبار...">
+                  </div>
+                  <button type="button" class="btn btn-secondary" onclick="testResendEmail()" style="white-space:nowrap;">
+                    <i data-lucide="send"></i> إرسال اختبار
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-section-card">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <h3 class="settings-section-title" style="margin:0;"><i data-lucide="shopping-bag"></i> JanaBio Products API (إعلانات المتجر)</h3>
+                <button type="button" class="btn btn-secondary" onclick="syncJanabioFromSettings(this)" style="padding:6px 12px; font-size:12px;">
+                  <i data-lucide="refresh-cw"></i> مزامنة المنتجات الآن
+                </button>
+              </div>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group" style="grid-column:1/-1;">
+                  <label>JanaBio API URL</label>
+                  <input type="url" name="janabio_api_url" class="form-control" value="${escapeHTML(s.janabio_api_url || '')}" placeholder="https://team.janabio.com/api/products/read">
+                </div>
+                <div class="form-group">
+                  <label>JanaBio API Key</label>
+                  <input type="text" name="janabio_api_key" class="form-control" value="${escapeHTML(s.janabio_api_key || '')}">
+                </div>
+                <div class="form-group">
+                  <label>JanaBio API Secret</label>
+                  <input type="text" name="janabio_api_secret" class="form-control" value="${escapeHTML(s.janabio_api_secret || '')}">
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-section-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+              <div>
+                <h3 class="settings-section-title" style="margin-bottom:4px;"><i data-lucide="key-round"></i> مفاتيح REST API الداخلية (n8n / Automation)</h3>
+                <p style="margin:0; font-size:12.5px; color:var(--text-muted);">إنشاء أو إلغاء مفاتيح الـ API الخاصة بموقعك ومشاهدة التوثيق.</p>
+              </div>
+              <a href="/api-docs" target="_blank" class="btn btn-secondary"><i data-lucide="external-link"></i> إدارة مفاتيح API والتوثيق</a>
+            </div>
           </div>
 
-          <h3 style="font-size:14px; font-weight:700; margin:24px 0 14px; color:var(--brand-600); display:flex; align-items:center; gap:8px;">
-            <i data-lucide="share-2"></i> شبكات التواصل
-          </h3>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
-            <div class="form-group"><label>Facebook</label><input type="url" name="social_facebook" class="form-control" value="${escapeHTML(s.social_facebook || '')}"></div>
-            <div class="form-group"><label>X / Twitter</label><input type="url" name="social_twitter" class="form-control" value="${escapeHTML(s.social_twitter || '')}"></div>
-            <div class="form-group"><label>Instagram</label><input type="url" name="social_instagram" class="form-control" value="${escapeHTML(s.social_instagram || '')}"></div>
-            <div class="form-group"><label>YouTube</label><input type="url" name="social_youtube" class="form-control" value="${escapeHTML(s.social_youtube || '')}"></div>
-            <div class="form-group"><label>Telegram</label><input type="url" name="social_telegram" class="form-control" value="${escapeHTML(s.social_telegram || '')}"></div>
-            <div class="form-group"><label>WhatsApp</label><input type="url" name="social_whatsapp" class="form-control" value="${escapeHTML(s.social_whatsapp || '')}"></div>
+          <!-- ========== TAB 4: TRACKING & ADSENSE ========== -->
+          <div class="settings-tab-panel" data-tab="tracking" style="display:${activeTab === 'tracking' ? 'block' : 'none'};">
+            <div class="settings-section-card">
+              <h3 class="settings-section-title"><i data-lucide="bar-chart-3"></i> أكواد التتبع والإعلانات الخارجية</h3>
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+                <div class="form-group">
+                  <label>📊 Google Analytics (ID أو كود)</label>
+                  <input type="text" name="google_analytics_id" class="form-control" value="${escapeHTML(s.google_analytics_id || '')}" placeholder="G-XXXXX">
+                </div>
+                <div class="form-group">
+                  <label>🎯 Facebook Pixel (ID أو كود)</label>
+                  <input type="text" name="facebook_pixel_id" class="form-control" value="${escapeHTML(s.facebook_pixel_id || '')}" placeholder="1234567890">
+                </div>
+                <div class="form-group" style="grid-column:1/-1;">
+                  <label>كود AdSense العام (adsense_code)</label>
+                  <textarea name="adsense_code" class="form-control" rows="4" placeholder="<script async src=...">${escapeHTML(s.adsense_code || '')}</textarea>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div style="margin-top:24px; display:flex; justify-content:flex-end;">
-            <button type="submit" class="btn"><i data-lucide="save"></i> حفظ جميع الإعدادات</button>
+          <!-- ========== TAB 5: APPEARANCE & COLORS ========== -->
+          <div class="settings-tab-panel" data-tab="appearance" style="display:${activeTab === 'appearance' ? 'block' : 'none'};">
+            <div style="background:var(--brand-50); border:1px solid var(--brand-100); border-radius:14px; padding:20px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
+                <h3 style="font-size:15px; font-weight:800; color:var(--brand-600); margin:0; display:flex; align-items:center; gap:8px;">
+                  <i data-lucide="palette"></i> الألوان والمظهر
+                </h3>
+                <button type="button" onclick="resetThemeColors()" class="btn btn-secondary" style="padding:6px 14px; font-size:12.5px;">
+                  <i data-lucide="rotate-ccw"></i> استرجاع الافتراضي
+                </button>
+              </div>
+              <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 16px; line-height:1.6;">
+                غيّر ألوان اللوحة مباشرة — تُطبَّق فوراً عند التغيير.
+              </p>
+              <div id="color-pickers-grid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:12px;">
+                ${renderColorSection(colors)}
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px; padding-top:16px; border-top:1px solid var(--border);">
+            <button type="submit" class="btn"><i data-lucide="save"></i> حفظ التغييرات</button>
           </div>
         </form>
       </div>`;

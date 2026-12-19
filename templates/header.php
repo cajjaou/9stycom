@@ -561,7 +561,8 @@ if (isset($category['slug'])) {
 <header>
   <div class="header-inner">
     <a href="/" class="logo-img-wrapper">
-      <img class="header-logo" src="https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg" alt="أخبار المغرب">
+      <?php $headerLogoUrl = trim(get_setting('site_logo', 'https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg')) ?: 'https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg'; ?>
+      <img class="header-logo" src="<?= htmlspecialchars($headerLogoUrl) ?>" alt="<?= htmlspecialchars(get_setting('site_name', 'أخبار المغرب') ?: 'أخبار المغرب') ?>">
     </a>
     <nav class="desktop-nav" aria-label="الأقسام">
       <a href="/" class="<?= $activeNavSlug === '' ? 'active' : '' ?>">الرئيسية</a>

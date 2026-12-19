@@ -290,7 +290,7 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
             </a>
             <a class="nav-item" id="menu-settings" onclick="loadSection('settings')">
               <span class="nav-icon"><i data-lucide="settings"></i></span>
-              <span>إعدادات التتبع</span>
+              <span>الإعدادات و APIs</span>
             </a>
           </nav>
         </div>

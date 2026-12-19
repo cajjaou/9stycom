@@ -253,7 +253,7 @@ function resolve_analytics_date_range(string $range, ?string $customStart = null
 }
 
 // Helper: Handle file upload to root uploads folder
-function handle_image_upload($file_key)
+function handle_image_upload($file_key, bool $allowSvg = false)
 {
     if (!isset($_FILES[$file_key]) || $_FILES[$file_key]['error'] !== UPLOAD_ERR_OK) {
         return null;
@@ -266,14 +266,27 @@ function handle_image_upload($file_key)
 
     $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
     $allowed = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+    if ($allowSvg) {
+        $allowed[] = 'svg';
+    }
     if (!in_array($ext, $allowed, true)) {
         throw new Exception('نوع الملف غير مدعوم. الصيغ المسموحة: ' . implode(', ', $allowed));
     }
 
     $mime = (new finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
-    $allowedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-    if (!in_array($mime, $allowedMime, true) || @getimagesize($file['tmp_name']) === false) {
-        throw new Exception('محتوى الملف ليس صورة صالحة.');
+    if ($allowSvg && $ext === 'svg') {
+        $svgContent = (string) file_get_contents($file['tmp_name']);
+        if (
+            stripos($svgContent, '<svg') === false ||
+            preg_match('/<script\b|on\w+\s*=|javascript:/i', $svgContent)
+        ) {
+            throw new Exception('ملف SVG غير صالح أو يحتوي على وسوم غير مسموحة.');
+        }
+    } else {
+        $allowedMime = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (!in_array($mime, $allowedMime, true) || @getimagesize($file['tmp_name']) === false) {
+            throw new Exception('محتوى الملف ليس صورة صالحة.');
+        }
     }
 
     $filename = time() . '_' . substr(md5(uniqid()), 0, 8) . '.' . $ext;
@@ -3716,10 +3729,10 @@ try {
                 }
             }
 
-            // Handle file upload for site logo
+            // Handle file upload for site logo (supports PNG/JPG/WEBP/GIF/SVG)
             if (isset($_FILES['site_logo_file']) && $_FILES['site_logo_file']['error'] === UPLOAD_ERR_OK) {
                 try {
-                    $logo_filename = handle_image_upload('site_logo_file');
+                    $logo_filename = handle_image_upload('site_logo_file', true);
                     if ($logo_filename) {
                         save_setting('site_logo', IMAGE_BASE_URL . $logo_filename);
                     }
@@ -3744,7 +3757,9 @@ try {
 
             echo json_encode([
                 'success' => true,
-                'message' => 'تم حفظ الإعدادات بنجاح!'
+                'message' => 'تم حفظ الإعدادات بنجاح!',
+                'site_logo' => get_setting('site_logo', ''),
+                'default_seo_image' => get_setting('default_seo_image', ''),
             ]);
             break;
 
