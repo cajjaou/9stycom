@@ -17,6 +17,16 @@ RewriteRule ^(?:s|share)/([^/]+)/?$ share.php?c=$1 [L,QSA]
 # Clean promo links (e.g., /go/JBpidXXXXX)
 RewriteRule ^go/JBpid([a-zA-Z0-9_-]+)/?$ go/promo.php?hash=$1 [L,QSA]
 
+# Pass Authorization Bearer header to PHP reliably
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# MCP OAuth 2.0 Discovery & Endpoints
+RewriteRule ^\.well-known/oauth-protected-resource(?:/.*)?$ mcp/oauth.php?endpoint=protected_resource [L,QSA]
+RewriteRule ^\.well-known/oauth-authorization-server(?:/.*)?$ mcp/oauth.php?endpoint=auth_server [L,QSA]
+RewriteRule ^mcp/(authorize|token|register)/?$ mcp/oauth.php?endpoint=$1 [L,QSA]
+RewriteRule ^mcp/?$ mcp/server.php [L,QSA]
+
 # REST API v1 routing (/api/posts/read, /api/categories/create, etc.)
 RewriteRule ^api/(.+?)/?$ api/index.php?route=$1 [L,QSA]
 

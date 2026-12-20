@@ -4183,6 +4183,27 @@ function renderSettings(container) {
               </div>
               <a href="/api-docs" target="_blank" class="btn btn-secondary"><i data-lucide="external-link"></i> إدارة مفاتيح API والتوثيق</a>
             </div>
+
+            <div class="settings-section-card" id="mcp-settings-card">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                <div>
+                  <h3 class="settings-section-title" style="margin-bottom:4px;"><i data-lucide="bot"></i> ربط الذكاء الاصطناعي عبر MCP (AI News &amp; SEO Server)</h3>
+                  <p style="margin:0; font-size:12.5px; color:var(--text-muted);">
+                    أضف رابط خادم MCP في تطبيق الذكاء الاصطناعي (Claude / ChatGPT / Cursor / Antigravity). عند الاتصال سيفتح الموقع شاشة الموافقة لاختيار الصلاحيات (نشر الأخبار بـ SEO، البنرات، الروابط، الأقسام، الإيميل، الإحصائيات).
+                  </p>
+                </div>
+                <button type="button" class="btn btn-secondary" onclick="loadMcpConnections()" style="padding:6px 12px; font-size:12px;">
+                  <i data-lucide="refresh-cw"></i> تحديث الاتصالات
+                </button>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px;">
+                <input type="text" id="mcp-endpoint-url" readonly class="form-control" value="https://9sty.com/mcp" style="direction:ltr; font-family:monospace; font-weight:700; flex:1; min-width:240px; background:var(--surface);">
+                <button type="button" class="btn" onclick="copyMcpEndpoint()" style="white-space:nowrap;">
+                  <i data-lucide="copy"></i> نسخ رابط MCP
+                </button>
+              </div>
+              <div id="mcp-connections-list" style="font-size:13px; color:var(--text-muted);">جارٍ تحميل اتصالات الذكاء الاصطناعي...</div>
+            </div>
           </div>
 
           <!-- ========== TAB 4: TRACKING & ADSENSE ========== -->
@@ -4235,6 +4256,7 @@ function renderSettings(container) {
     refreshIcons();
     bindColorPickers();
     checkResendStatus();
+    loadMcpConnections();
   }).catch(() => {
     container.innerHTML = `<div class="error-msg">تعذّر جلب الإعدادات</div>`;
   });
@@ -4278,6 +4300,82 @@ function testResendEmail() {
   fetch('api.php?action=test_resend_email', { method: 'POST', body: fd })
     .then(r => r.json())
     .then(d => showToast(d.message || (d.success ? 'تم الإرسال' : 'فشل الإرسال'), d.success ? 'success' : 'error'))
+    .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+function copyMcpEndpoint() {
+  const inp = document.getElementById('mcp-endpoint-url');
+  if (!inp) return;
+  const val = inp.value;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(val).then(() => showToast('تم نسخ رابط MCP بنجاح', 'success'));
+  } else {
+    inp.select();
+    document.execCommand('copy');
+    showToast('تم نسخ رابط MCP بنجاح', 'success');
+  }
+}
+
+function loadMcpConnections() {
+  const box = document.getElementById('mcp-connections-list');
+  if (!box) return;
+  fetch('api.php?action=list_mcp_connections')
+    .then(r => r.json())
+    .then(d => {
+      if (!d.success) {
+        box.innerHTML = `<div style="color:#b91c1c;">تعذر تحميل اتصالات MCP</div>`;
+        return;
+      }
+      const urlInp = document.getElementById('mcp-endpoint-url');
+      if (urlInp && d.mcp_url) urlInp.value = d.mcp_url;
+      const conns = d.connections || [];
+      if (!conns.length) {
+        box.innerHTML = `<div style="padding:12px; border:1px dashed var(--border); border-radius:10px; text-align:center;">لا توجد تطبيقات ذكاء اصطناعي متصلة حالياً. الصق الرابط أعلاه في تطبيقك (Claude / ChatGPT / Cursor) وستظهر هنا بعد منح الصلاحيات.</div>`;
+        return;
+      }
+      const catalog = d.scopes_catalog || {};
+      let html = '<div style="display:flex; flex-direction:column; gap:8px;">';
+      conns.forEach(c => {
+        const revoked = Boolean(c.revoked_at);
+        const scopes = String(c.scopes || '').trim().split(/\s+/).filter(Boolean);
+        const badges = scopes.map(sc => {
+          const lbl = (catalog[sc] && catalog[sc].label) ? catalog[sc].label.split('(')[0].trim() : sc;
+          return `<span class="badge" style="background:var(--brand-50); color:var(--brand-600); font-size:11px; margin:2px;">${escapeHTML(lbl)}</span>`;
+        }).join('');
+        html += `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:var(--surface); opacity:${revoked ? '0.6' : '1'};">
+            <div>
+              <div style="font-weight:700; color:var(--text);">
+                ${escapeHTML(c.client_name || c.client_id || 'AI Client')}
+                ${revoked ? '<span class="badge archived" style="margin-right:6px;">ملغى</span>' : '<span class="badge published" style="margin-right:6px;">نشط</span>'}
+              </div>
+              <div style="margin-top:4px;">${badges || '<span style="color:var(--text-muted); font-size:11.5px;">بدون صلاحيات</span>'}</div>
+              <div style="font-size:11px; color:var(--text-muted); margin-top:4px;">
+                آخر استخدام: ${escapeHTML(c.last_used_at || 'لم يُستخدم بعد')} • تاريخ الربط: ${escapeHTML(c.created_at || '')}
+              </div>
+            </div>
+            ${revoked ? '' : `<button type="button" class="btn btn-danger-soft" style="padding:5px 10px; font-size:12px;" onclick="revokeMcpToken(${Number(c.id)})"><i data-lucide="shield-off"></i> إلغاء الاتصال</button>`}
+          </div>`;
+      });
+      html += '</div>';
+      box.innerHTML = html;
+      refreshIcons();
+    })
+    .catch(() => {
+      box.innerHTML = `<div style="color:#b91c1c;">تعذر الاتصال بالخادم</div>`;
+    });
+}
+
+function revokeMcpToken(id) {
+  if (!confirm('هل تريد إلغاء صلاحيات هذا التطبيق الذكي فوراً؟')) return;
+  const fd = new FormData();
+  fd.append('id', String(id));
+  fetch('api.php?action=revoke_mcp_token', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الإلغاء', d.success ? 'success' : 'error');
+      loadMcpConnections();
+    })
     .catch(() => showToast('خطأ في الاتصال', 'error'));
 }
 

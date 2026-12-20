@@ -4435,6 +4435,41 @@ case 'empty_trash':
             fclose($out);
             exit;
 
+        case 'list_mcp_connections':
+            require_once __DIR__ . '/../mcp/common.php';
+            mcp_ensure_schema($pdo);
+            $stmt = $pdo->query("
+                SELECT t.id, t.client_id, t.scopes, t.expires_at, t.last_used_at, t.revoked_at, t.created_at,
+                       c.client_name
+                FROM mcp_oauth_tokens t
+                LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
+                ORDER BY t.id DESC
+                LIMIT 50
+            ");
+            $connections = $stmt->fetchAll();
+            $catalog = mcp_scopes_catalog();
+            $baseUrl = rtrim((string) (get_setting('site_url', 'https://9sty.com') ?: 'https://9sty.com'), '/');
+            echo json_encode([
+                'success' => true,
+                'mcp_url' => $baseUrl . '/mcp',
+                'authorize_url' => $baseUrl . '/mcp/authorize',
+                'scopes_catalog' => $catalog,
+                'connections' => $connections,
+            ]);
+            break;
+
+        case 'revoke_mcp_token':
+            require_once __DIR__ . '/../mcp/common.php';
+            mcp_ensure_schema($pdo);
+            $id = (int) ($_POST['id'] ?? 0);
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
+                break;
+            }
+            $pdo->prepare("UPDATE mcp_oauth_tokens SET revoked_at = NOW() WHERE id = ?")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم إلغاء صلاحية اتصال الذكاء الاصطناعي بنجاح.']);
+            break;
+
         default:
             echo json_encode(['success' => false, 'message' => 'الطلب غير معروف.']);
             break;

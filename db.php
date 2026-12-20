@@ -406,6 +406,10 @@ function get_db(): PDO
             require_once __DIR__ . '/bot-guard.php';
             bot_guard_ensure_schema($pdo);
         }
+        if (file_exists(__DIR__ . '/mcp/common.php')) {
+            require_once __DIR__ . '/mcp/common.php';
+            mcp_ensure_schema($pdo);
+        }
         try {
             $chkAff = $pdo->prepare("SELECT 1 FROM settings WHERE setting_key = 'janabio_affiliate_code' LIMIT 1");
             $chkAff->execute();
