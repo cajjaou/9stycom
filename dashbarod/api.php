@@ -4436,7 +4436,7 @@ case 'empty_trash':
             exit;
 
         case 'list_mcp_connections':
-            require_once __DIR__ . '/../mcp/common.php';
+            require_once __DIR__ . '/../mcp-server/common.php';
             mcp_ensure_schema($pdo);
             $stmt = $pdo->query("
                 SELECT t.id, t.client_id, t.scopes, t.expires_at, t.last_used_at, t.revoked_at, t.created_at,
@@ -4459,7 +4459,7 @@ case 'empty_trash':
             break;
 
         case 'revoke_mcp_token':
-            require_once __DIR__ . '/../mcp/common.php';
+            require_once __DIR__ . '/../mcp-server/common.php';
             mcp_ensure_schema($pdo);
             $id = (int) ($_POST['id'] ?? 0);
             if ($id <= 0) {

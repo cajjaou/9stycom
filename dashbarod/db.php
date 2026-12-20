@@ -265,8 +265,8 @@ foreach ([
         require_once __DIR__ . '/../bot-guard.php';
         bot_guard_ensure_schema($pdo);
     }
-    if (file_exists(__DIR__ . '/../mcp/common.php')) {
-        require_once __DIR__ . '/../mcp/common.php';
+    if (file_exists(__DIR__ . '/../mcp-server/common.php')) {
+        require_once __DIR__ . '/../mcp-server/common.php';
         mcp_ensure_schema($pdo);
     }
     return $pdo;
