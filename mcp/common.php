@@ -5,8 +5,12 @@
 
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/errors.php';
-require_once dirname(__DIR__) . '/db.php';
+if (!function_exists('app_debug_enabled') && file_exists(dirname(__DIR__) . '/errors.php')) {
+    require_once dirname(__DIR__) . '/errors.php';
+}
+if (!function_exists('get_db')) {
+    require_once dirname(__DIR__) . '/db.php';
+}
 
 /**
  * Canonical list of MCP OAuth Scopes with human-readable Arabic/English labels for the consent screen.
