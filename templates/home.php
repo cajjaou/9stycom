@@ -10,6 +10,7 @@ $stmt = $pdo->prepare("
     FROM news_posts p
     LEFT JOIN news_categories c ON c.id = p.category_id
     WHERE p.status = 'published' AND p.deleted_at IS NULL
+      AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
     ORDER BY p.created_at DESC
     LIMIT 24
 ");
@@ -23,6 +24,7 @@ $feedPosts = array_slice($posts, 4);
 $trending = $pdo->query("
     SELECT title, slug FROM news_posts
     WHERE status = 'published' AND deleted_at IS NULL
+      AND (post_type = 'article' OR post_type IS NULL OR post_type = '')
     ORDER BY views DESC LIMIT 5
 ")->fetchAll();
 

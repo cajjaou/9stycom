@@ -26,6 +26,7 @@ try {
         FROM news_posts p
         LEFT JOIN news_categories c ON c.id = p.category_id
         WHERE p.created_at < ? AND p.status = 'published' AND p.deleted_at IS NULL
+          AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
         ORDER BY p.created_at DESC
         LIMIT 1
     ");
@@ -41,6 +42,7 @@ try {
             FROM news_posts p
             LEFT JOIN news_categories c ON c.id = p.category_id
             WHERE p.status = 'published' AND p.deleted_at IS NULL
+              AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
             ORDER BY p.created_at DESC
             LIMIT 1
         ");

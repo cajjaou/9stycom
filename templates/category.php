@@ -7,7 +7,7 @@
 $perPage = 12;
 $offset = ($page - 1) * $perPage;
 
-$totalStmt = $pdo->prepare("SELECT COUNT(*) FROM news_posts WHERE category_id = ? AND status = 'published' AND deleted_at IS NULL");
+$totalStmt = $pdo->prepare("SELECT COUNT(*) FROM news_posts WHERE category_id = ? AND status = 'published' AND deleted_at IS NULL AND (post_type = 'article' OR post_type IS NULL OR post_type = '')");
 $totalStmt->execute([$category['id']]);
 $total = (int)$totalStmt->fetchColumn();
 $totalPages = max(1, (int)ceil($total / $perPage));
@@ -17,13 +17,14 @@ $stmt = $pdo->prepare("
            (SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND (nc.status != 'hidden' OR nc.status IS NULL)) AS comments_count
     FROM news_posts p
     WHERE p.category_id = ? AND p.status = 'published' AND p.deleted_at IS NULL
+      AND (p.post_type = 'article' OR p.post_type IS NULL OR p.post_type = '')
     ORDER BY p.created_at DESC
     LIMIT $perPage OFFSET $offset
 ");
 $stmt->execute([$category['id']]);
 $posts = $stmt->fetchAll();
 
-$trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL ORDER BY views DESC LIMIT 5")->fetchAll();
+$trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL AND (post_type = 'article' OR post_type IS NULL OR post_type = '') ORDER BY views DESC LIMIT 5")->fetchAll();
 
 $pageTitle = htmlspecialchars($category['name']) . ' — 9sty';
 require __DIR__ . '/header.php';

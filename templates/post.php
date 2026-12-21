@@ -87,7 +87,40 @@ if (!function_exists('render_comment_tree')) {
     }
 }
 
-$trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL ORDER BY views DESC LIMIT 5")->fetchAll();
+$trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL AND (post_type = 'article' OR post_type IS NULL OR post_type = '') ORDER BY views DESC LIMIT 5")->fetchAll();
+
+// Related full articles (prevents orphan short posts & keeps social traffic reading)
+$relatedPosts = [];
+try {
+    $relStmt = $pdo->prepare("
+        SELECT id, title, slug, image, created_at
+        FROM news_posts
+        WHERE status = 'published' AND deleted_at IS NULL
+          AND id != ?
+          AND category_id = ?
+          AND (post_type = 'article' OR post_type IS NULL OR post_type = '')
+        ORDER BY created_at DESC
+        LIMIT 4
+    ");
+    $relStmt->execute([(int)$article['id'], (int)($article['category_id'] ?? 0)]);
+    $relatedPosts = $relStmt->fetchAll();
+    if (count($relatedPosts) < 4) {
+        $excludeIds = array_merge([(int)$article['id']], array_map(fn($r) => (int)$r['id'], $relatedPosts));
+        $ph = implode(',', array_fill(0, count($excludeIds), '?'));
+        $need = 4 - count($relatedPosts);
+        $fbStmt = $pdo->prepare("
+            SELECT id, title, slug, image, created_at
+            FROM news_posts
+            WHERE status = 'published' AND deleted_at IS NULL
+              AND id NOT IN ($ph)
+              AND (post_type = 'article' OR post_type IS NULL OR post_type = '')
+            ORDER BY created_at DESC
+            LIMIT $need
+        ");
+        $fbStmt->execute($excludeIds);
+        $relatedPosts = array_merge($relatedPosts, $fbStmt->fetchAll());
+    }
+} catch (Exception $e) {}
 
 /*
  * Deterministic high-visibility in-article banner spots:
@@ -277,6 +310,27 @@ require __DIR__ . '/header.php';
     </div>
 
     <?= render_adsense('article_bottom') ?>
+
+    <?php if (!empty($relatedPosts)): ?>
+      <section class="related-articles-box" style="margin:24px 0;padding:18px;border-radius:var(--radius-md);background:var(--surface-2);border:1px solid var(--border);">
+        <h3 style="margin:0 0 14px;font-size:16.5px;font-weight:800;color:var(--text);padding-right:10px;border-right:4px solid var(--brand);display:flex;align-items:center;gap:8px;">
+          <i data-lucide="newspaper"></i> مقالات ذات صلة قد تهمك
+        </h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;">
+          <?php foreach ($relatedPosts as $rp): ?>
+            <a href="/<?= htmlspecialchars($rp['slug']) ?>" class="post-card" style="box-shadow:none;">
+              <div class="thumb" style="aspect-ratio:16/10;">
+                <img src="<?= htmlspecialchars(post_thumb($rp['image'])) ?>" alt="<?= htmlspecialchars($rp['title']) ?>" loading="lazy" onerror="this.onerror=null; this.src='<?= FALLBACK_IMAGE ?>';">
+              </div>
+              <div class="post-body" style="padding:10px 12px;">
+                <h3 style="font-size:13.5px;line-height:1.45;"><?= htmlspecialchars($rp['title']) ?></h3>
+                <span style="font-size:11px;color:var(--text-faint);font-weight:600;"><?= time_ago($rp['created_at']) ?></span>
+              </div>
+            </a>
+          <?php endforeach; ?>
+        </div>
+      </section>
+    <?php endif; ?>
 
     <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
