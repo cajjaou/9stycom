@@ -3698,6 +3698,29 @@ function renderBanners(container) {
           </tr>`;
       });
 
+      var plStats = data.placement_stats || [];
+      var plHtml = '';
+      if (plStats.length) {
+        plHtml = plStats.map(p => `
+          <div style="padding:10px 12px; background:var(--surface-2); border:1px solid var(--border); border-radius:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+              <div style="font-weight:700; font-size:13px; color:var(--text);">
+                ${escapeHTML(p.label)}
+                <code style="font-size:10px; color:var(--text-faint); background:var(--surface); padding:1px 6px; border-radius:4px; margin-right:6px; direction:ltr;">${escapeHTML(p.placement)}</code>
+              </div>
+              <div style="font-size:12.5px; font-weight:800; color:var(--info);">
+                ${Number(p.clicks).toLocaleString('en')} نقرة
+                <span style="color:var(--text-faint); font-weight:600;">(${p.pct}% • ${Number(p.unique_ips).toLocaleString('en')} IP)</span>
+              </div>
+            </div>
+            <div style="height:8px; background:var(--border); border-radius:999px; overflow:hidden;">
+              <div style="height:100%; width:${Math.max(2, Math.min(100, p.pct))}%; background:linear-gradient(90deg, #f1d025, #1c3452); border-radius:999px;"></div>
+            </div>
+          </div>`).join('');
+      } else {
+        plHtml = `<div style="color:var(--text-muted); font-size:12.5px; padding:10px; text-align:center;">لا توجد بيانات أماكن نقرات بعد — ستظهر هنا تلقائياً عند كل نقرة جديدة.</div>`;
+      }
+
       container.innerHTML = `
         <div class="stats-grid" style="margin-bottom:20px;">
           <div class="stat-card">
@@ -3711,6 +3734,19 @@ function renderBanners(container) {
           <div class="stat-card">
             <div class="stat-icon" style="background:#fef3c7;color:#d97706;"><i data-lucide="star"></i></div>
             <div class="stat-info"><span class="stat-label">البنر الأكثر نقراً</span><span class="stat-value" style="font-size:16px;">${escapeHTML((stats.top_banner || '—').substring(0, 20))}</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon" style="background:#ede9fe;color:#6d28d9;"><i data-lucide="map-pin"></i></div>
+            <div class="stat-info"><span class="stat-label">أفضل مكان للنقرات</span><span class="stat-value" style="font-size:14px;">${escapeHTML((stats.top_placement || '—'))}</span></div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px;">
+          <div class="card-header">
+            <h2 style="display:flex;align-items:center;gap:8px;"><i data-lucide="map-pin"></i> تحليل أماكن النقرات (من أين تأتي النقرات بالضبط)</h2>
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:10px;">
+            ${plHtml}
           </div>
         </div>
 
@@ -5646,15 +5682,22 @@ function loadBannerClicks(page) {
     .then(data => {
       if (!data.success) { body.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'خطأ')}</div>`; return; }
       var s = data.summary || {};
+      var plLabels = data.placement_labels || {};
+      var plChips = (data.placement_breakdown || []).map(pb =>
+        `<div class="analytics-stat-chip"><i data-lucide="map-pin" style="color:#6d28d9;width:14px;height:14px;"></i> ${escapeHTML(pb.label)}: <strong>${Number(pb.clicks).toLocaleString('en')}</strong></div>`
+      ).join('');
       var rows = (data.clicks || []).map(c => {
         var ref = c.referrer
-          ? `<span title="${escapeHTML(c.referrer)}" style="max-width:180px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right;font-size:12px;color:var(--text-muted);">${escapeHTML(c.referrer.replace(/^https?:\/\//, ''))}</span>`
+          ? `<span title="${escapeHTML(c.referrer)}" style="max-width:160px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:right;font-size:12px;color:var(--text-muted);">${escapeHTML(c.referrer.replace(/^https?:\/\//, ''))}</span>`
           : `<span style="color:var(--text-faint);font-size:11px;">مباشر</span>`;
         var pageUrl = c.page_url
-          ? `<span title="${escapeHTML(c.page_url)}" style="max-width:240px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;font-size:12px;">${escapeHTML(c.page_url)}</span>`
+          ? `<span title="${escapeHTML(c.page_url)}" style="max-width:210px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;font-size:12px;">${escapeHTML(c.page_url)}</span>`
           : '—';
+        var plKey = c.placement || 'unknown';
+        var plName = plLabels[plKey] || plKey;
         return `<tr>
           <td>#${c.id}</td>
+          <td><span class="badge" style="background:var(--brand-50);color:var(--brand-600);border:1px solid var(--brand-100);font-size:11px;">${escapeHTML(plName)}</span></td>
           <td>${pageUrl}</td>
           <td>${ref}</td>
           <td>${escapeHTML(c.device_type || '—')}</td>
@@ -5664,15 +5707,16 @@ function loadBannerClicks(page) {
       }).join('');
 
       body.innerHTML = `
-        <div class="analytics-summary-bar" style="margin-bottom:16px;">
+        <div class="analytics-summary-bar" style="margin-bottom:16px;flex-wrap:wrap;">
           <div class="analytics-stat-chip"><i data-lucide="mouse-pointer-click" style="color:#2563eb;width:16px;height:16px;"></i> إجمالي: <strong>${(s.total || 0).toLocaleString('en')}</strong></div>
           <div class="analytics-stat-chip"><i data-lucide="users" style="color:#059669;width:16px;height:16px;"></i> IPs فريدة: <strong>${(s.unique_ips || 0).toLocaleString('en')}</strong></div>
           <div class="analytics-stat-chip"><i data-lucide="calendar" style="color:#d97706;width:16px;height:16px;"></i> أيام نشطة: <strong>${(s.active_days || 0)}</strong></div>
+          ${plChips}
         </div>
         <div class="table-responsive">
           <table>
-            <thead><tr><th>#</th><th>الصفحة</th><th>الإحالة</th><th>الجهاز</th><th>IP</th><th>الوقت</th></tr></thead>
-            <tbody>${rows || '<tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-muted)">لا توجد نقرات</td></tr>'}</tbody>
+            <thead><tr><th>#</th><th>مكان البنر</th><th>الصفحة</th><th>الإحالة</th><th>الجهاز</th><th>IP</th><th>الوقت</th></tr></thead>
+            <tbody>${rows || '<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--text-muted)">لا توجد نقرات</td></tr>'}</tbody>
           </table>
         </div>
         ${renderPagination(data.pagination)}`;

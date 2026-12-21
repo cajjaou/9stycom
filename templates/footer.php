@@ -2,11 +2,13 @@
 
 <footer>© 2026 9sty.com — جميع الحقوق محفوظة</footer>
 
+<!-- Mobile Sticky Bottom Promo Bar (<= 768px only, dismissible) -->
+<div id="jb-mobile-sticky" class="jb-mobile-sticky" aria-label="عرض مميز"></div>
+
 <script>
 /**
- * Kayjib banners f l khalfiya (async), mora ma tal3at l page. Chi
- * fonction f les 3 (feed/sidebar/inline) kaydir ghir ila l slots
- * dyalha kaynin f had page — bla conflit bin home/post/category.
+ * Async banner loader with placement-aware click tracking.
+ * Every click encodes: p (product_id), art (post_id), pl (placement), u (page path).
  */
 document.addEventListener('DOMContentLoaded', function () {
     fetch('/banners-api.php')
@@ -16,32 +18,58 @@ document.addEventListener('DOMContentLoaded', function () {
                 document.querySelectorAll('.jb-slot').forEach(function (el) { el.remove(); });
                 return;
             }
-            // Shuffle products in JavaScript for guaranteed freshness on every page load
             products.sort(function () { return Math.random() - 0.5; });
-            window.jbProducts = products; // Store globally for infinite scroll
+            window.jbProducts = products;
+            fillFeaturedSlots(products);
             fillFeedSlots(products);
             fillSidebarSlots(products);
             fillInlineSlots(products);
+            fillMobileSticky(products);
         })
         .catch(function (err) {
             console.error('jb banners failed to load:', err);
             document.querySelectorAll('.jb-slot').forEach(function (el) { el.remove(); });
         });
 
+    function escapeAttr(val) {
+        return String(val == null ? '' : val)
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
     function pickProduct(products, i) {
         return products[i % products.length];
     }
 
-    function priceHtml(p) {
-        if (!p.price) return '';
-        var promo = p.promo_price ? '<s>' + p.promo_price + ' MAD</s> ' : '';
-        return promo + p.price + ' MAD';
+    function discountPct(p) {
+        var price = parseFloat(p.price);
+        var oldPrice = parseFloat(p.promo_price);
+        if (price > 0 && oldPrice > price) {
+            return Math.round(((oldPrice - price) / oldPrice) * 100);
+        }
+        return 0;
     }
 
-    function trackUrl(productId, postId) {
+    function priceHtml(p) {
+        if (!p.price) return '';
+        var promo = p.promo_price ? '<s>' + escapeAttr(p.promo_price) + ' MAD</s> ' : '';
+        return promo + escapeAttr(p.price) + ' MAD';
+    }
+
+    function ctaLabel(p) {
+        if (p.price && parseFloat(p.price) > 0) return 'اطلب الآن ←';
+        return 'اكتشف العرض ←';
+    }
+
+    function trackUrl(productId, postId, placement) {
         var data = {
             p: productId,
-            art: postId || ''
+            art: postId || '',
+            pl: placement || 'unknown',
+            u: (window.location && window.location.pathname) ? window.location.pathname : '/'
         };
         var jsonStr = JSON.stringify(data);
         var encoded = btoa(unescape(encodeURIComponent(jsonStr)))
@@ -51,50 +79,83 @@ document.addEventListener('DOMContentLoaded', function () {
         return '/go/JBpid' + encoded;
     }
 
+    function fillFeaturedSlots(products) {
+        var slots = document.querySelectorAll('[data-jb-featured-slot]:not(.jb-loaded)');
+        if (!slots.length) return;
+        slots.forEach(function (slot, i) {
+            var placement = slot.getAttribute('data-jb-placement') || 'featured';
+            var postContainer = slot.closest('.single-post-container');
+            var postId = postContainer ? (postContainer.getAttribute('data-post-id') || '') : (document.body.getAttribute('data-post-id') || '');
+            var p = pickProduct(products, i);
+            var pct = discountPct(p);
+            var badgeText = p.tag || (p.price ? 'عرض مميز' : 'موصى به');
+            var saveBadge = pct > 0 ? '<span class="jb-feat-save">تخفيض -' + pct + '%</span>' : '';
+            var priceBlock = p.price ? '<div class="jb-feat-price">' + priceHtml(p) + '</div>' : '';
+
+            slot.innerHTML =
+                '<a href="' + trackUrl(p.id, postId, placement) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="' + escapeAttr(placement) + '">' +
+                '  <div class="jb-feat-img">' +
+                '    <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
+                '  </div>' +
+                '  <div class="jb-feat-body">' +
+                '    <div class="jb-feat-top"><span class="jb-feat-tag">★ ' + escapeAttr(badgeText) + '</span>' + saveBadge + '</div>' +
+                '    <h4>' + escapeAttr(p.name) + '</h4>' +
+                '    ' + priceBlock +
+                '  </div>' +
+                '  <span class="jb-cta-btn">' + ctaLabel(p) + '</span>' +
+                '</a>';
+            slot.classList.add('jb-loaded');
+        });
+    }
+    window.fillFeaturedSlots = fillFeaturedSlots;
+
     function fillFeedSlots(products) {
         var slots = document.querySelectorAll('.feed [data-jb-slot]:not(.jb-loaded)');
         if (!slots.length) return;
         slots.forEach(function (slot) {
             var slotIndex = parseInt(slot.getAttribute('data-jb-slot'), 10) || 0;
-            var p = pickProduct(products, slotIndex);
+            var placement = slot.getAttribute('data-jb-placement') || 'home_feed';
+            var p = pickProduct(products, slotIndex + 1);
+            var pct = discountPct(p);
             slot.classList.add('sponsored');
-            
-            var badgeText = p.tag || (p.price ? 'إعلان' : 'موصى به');
-            var ctaText = 'اقرأ المزيد ←';
-            if (p.price && parseFloat(p.price) > 0) {
-                ctaText = 'شري دابا ←';
-            }
-            
+
+            var badgeText = p.tag || (p.price ? 'عرض مميز' : 'إعلان');
+            var discHtml = pct > 0 ? '<span class="discount-badge">-' + pct + '%</span>' : '';
+
             slot.innerHTML =
-                '<a href="' + trackUrl(p.id) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + p.id + '">' +
+                '<a href="' + trackUrl(p.id, '', placement) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="' + escapeAttr(placement) + '">' +
                 '  <div class="thumb">' +
-                '    <img src="' + p.image + '" alt="' + p.name + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
-                '    <span class="badge sponsored-badge">' + badgeText + '</span>' +
+                '    <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
+                '    <span class="badge sponsored-badge">' + escapeAttr(badgeText) + '</span>' +
+                '    ' + discHtml +
                 '  </div>' +
                 '  <div class="post-body">' +
-                '    <h3>' + p.name + '</h3>' +
+                '    <h3>' + escapeAttr(p.name) + '</h3>' +
                 '    <div class="post-meta">' +
                 '      <span class="price">' + priceHtml(p) + '</span>' +
-                '      <span class="cta">' + ctaText + '</span>' +
+                '      <span class="jb-cta-btn">' + ctaLabel(p) + '</span>' +
                 '    </div>' +
                 '  </div>' +
                 '</a>';
             slot.classList.add('jb-loaded');
         });
     }
-    window.fillFeedSlots = fillFeedSlots; // Expose globally for infinite scroll
+    window.fillFeedSlots = fillFeedSlots;
 
     function fillSidebarSlots(products) {
-        var slots = document.querySelectorAll('#jb-sidebar-promos [data-jb-sidebar-slot]');
+        var slots = document.querySelectorAll('#jb-sidebar-promos [data-jb-sidebar-slot]:not(.jb-loaded)');
         if (!slots.length) return;
+        var postId = document.body.getAttribute('data-post-id') || '';
         slots.forEach(function (slot, i) {
+            var placement = slot.getAttribute('data-jb-placement') || 'sidebar';
             var p = pickProduct(products, i + 3);
             slot.innerHTML =
-                '<a href="' + trackUrl(p.id) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + p.id + '" style="display:flex;gap:10px;width:100%;align-items:center;">' +
-                '  <img src="' + p.image + '" alt="" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';" style="width:64px;height:64px;object-fit:cover;border-radius:6px;flex-shrink:0;">' +
+                '<a href="' + trackUrl(p.id, postId, placement) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="' + escapeAttr(placement) + '" style="display:flex;gap:10px;width:100%;align-items:center;">' +
+                '  <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
                 '  <div style="min-width:0;flex:1;">' +
-                '    <h4>' + p.name + '</h4>' +
+                '    <h4>' + escapeAttr(p.name) + '</h4>' +
                 '    <span class="price">' + priceHtml(p) + '</span>' +
+                '    <span class="sb-promo-cta">' + ctaLabel(p) + '</span>' +
                 '  </div>' +
                 '</a>';
             slot.classList.add('jb-loaded');
@@ -104,36 +165,57 @@ document.addEventListener('DOMContentLoaded', function () {
     function fillInlineSlots(products) {
         var slots = document.querySelectorAll('[data-jb-inline-slot]:not(.jb-loaded)');
         if (!slots.length) return;
-        // shuffle bach l ikhtiyar dyal produit ykon 3achwa2i f kol load
         var pool = products.slice().sort(function () { return Math.random() - 0.5; });
         slots.forEach(function (slot, i) {
             var postContainer = slot.closest('.single-post-container');
-            var postId = postContainer ? (postContainer.getAttribute('data-post-id') || '') : '';
+            var postId = postContainer ? (postContainer.getAttribute('data-post-id') || '') : (document.body.getAttribute('data-post-id') || '');
+            var placement = slot.getAttribute('data-jb-placement') || 'article_inline';
             var p = pool[i % pool.length];
-            
-            var priceDisplay = '';
-            var ctaText = 'اقرأ المزيد ←';
-            if (p.price && parseFloat(p.price) > 0) {
-                var promo = p.promo_price ? '<s>' + p.promo_price + ' MAD</s> ' : '';
-                priceDisplay = '<span class="price">' + promo + p.price + ' MAD</span>';
-                ctaText = 'شري دابا ←';
-            }
-            var tagText = p.tag || (p.price ? 'إعلان' : 'موصى به');
+            var tagText = p.tag || (p.price ? 'عرض مميز' : 'موصى به');
+            var priceDisplay = p.price ? '<span class="price">' + priceHtml(p) + '</span>' : '';
 
             slot.innerHTML =
-                '<a href="' + trackUrl(p.id, postId) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + p.id + '" style="display:flex;align-items:center;gap:14px;width:100%;">' +
-                '  <img src="' + p.image + '" alt="' + p.name + '" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
+                '<a href="' + trackUrl(p.id, postId, placement) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="' + escapeAttr(placement) + '">' +
+                '  <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
                 '  <div class="body">' +
-                '    <span class="tag">' + tagText + '</span>' +
-                '    <h4>' + p.name + '</h4>' +
+                '    <span class="tag">★ ' + escapeAttr(tagText) + '</span>' +
+                '    <h4>' + escapeAttr(p.name) + '</h4>' +
                 '    ' + priceDisplay +
                 '  </div>' +
-                '  <span class="cta">' + ctaText + '</span>' +
+                '  <span class="jb-cta-btn">' + ctaLabel(p) + '</span>' +
                 '</a>';
             slot.classList.add('jb-loaded');
         });
     }
-    window.fillInlineSlots = fillInlineSlots; // Expose globally for single post infinite scroll
+    window.fillInlineSlots = fillInlineSlots;
+
+    function fillMobileSticky(products) {
+        var bar = document.getElementById('jb-mobile-sticky');
+        if (!bar) return;
+        try {
+            if (sessionStorage.getItem('jb_sticky_closed') === '1') return;
+        } catch (e) {}
+        var postId = document.body.getAttribute('data-post-id') || '';
+        var p = pickProduct(products, 2);
+        bar.innerHTML =
+            '<button type="button" class="jb-mobile-sticky-close" id="jb-sticky-close" aria-label="إغلاق">×</button>' +
+            '<a class="jb-mobile-sticky-link" href="' + trackUrl(p.id, postId, 'mobile_sticky') + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="mobile_sticky">' +
+            '  <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
+            '  <div class="jb-mobile-sticky-info">' +
+            '    <strong>' + escapeAttr(p.name) + '</strong>' +
+            '    <span>' + priceHtml(p) + '</span>' +
+            '  </div>' +
+            '  <span class="jb-cta-btn" style="padding:7px 11px;font-size:11.5px;">اطلب الآن</span>' +
+            '</a>';
+        bar.classList.add('jb-sticky-open');
+        var closeBtn = document.getElementById('jb-sticky-close');
+        if (closeBtn) {
+            closeBtn.addEventListener('click', function () {
+                bar.classList.remove('jb-sticky-open');
+                try { sessionStorage.setItem('jb_sticky_closed', '1'); } catch (e) {}
+            });
+        }
+    }
 });
 </script>
 

@@ -90,29 +90,21 @@ if (!function_exists('render_comment_tree')) {
 $trending = $pdo->query("SELECT title, slug FROM news_posts WHERE status='published' AND deleted_at IS NULL ORDER BY views DESC LIMIT 5")->fetchAll();
 
 /*
- * Khtar 3achwa2iyan f anho paragraphe(s) ghadi ydakhel banner - kol
- * refresh ghadi ybddel l blasa.
+ * Deterministic high-visibility in-article banner spots:
+ * always after paragraph 2 (if >= 3 paragraphs) and near 65% of the article.
  */
 $totalParagraphs = count($paragraphs);
 $midIdx = (int)floor($totalParagraphs / 2);
 $bannerAfter = [];
-$candidates = [];
-for ($pIdx = 1; $pIdx < $totalParagraphs - 1; $pIdx++) {
-    if (abs($pIdx - $midIdx) >= 2) {
-        $candidates[] = $pIdx;
-    }
+if ($totalParagraphs >= 3) {
+    $bannerAfter[] = 1;
 }
-if (!empty($candidates)) {
-    $first = $candidates[array_rand($candidates)];
-    $bannerAfter[] = $first;
-    $secondPool = array_values(array_filter($candidates, fn($c) => abs($c - $first) >= 2));
-    if (!empty($secondPool) && $totalParagraphs >= 6) {
-        $bannerAfter[] = $secondPool[array_rand($secondPool)];
-    }
-} elseif ($totalParagraphs >= 3) {
-    $fallbackIdx = ($midIdx > 1) ? 1 : ($totalParagraphs - 1);
-    if ($fallbackIdx !== $midIdx) {
-        $bannerAfter[] = $fallbackIdx;
+if ($totalParagraphs >= 6) {
+    $secondSpot = max(3, (int)floor($totalParagraphs * 0.65));
+    if ($secondSpot !== $midIdx && !in_array($secondSpot, $bannerAfter, true)) {
+        $bannerAfter[] = $secondSpot;
+    } elseif ($secondSpot + 1 < $totalParagraphs && !in_array($secondSpot + 1, $bannerAfter, true)) {
+        $bannerAfter[] = $secondSpot + 1;
     }
 }
 
@@ -255,6 +247,10 @@ require __DIR__ . '/header.php';
     })();
     </script>
 
+    <div class="jb-featured jb-slot" data-jb-featured-slot="0" data-jb-placement="article_top">
+      <div class="jb-skeleton-inline"></div>
+    </div>
+
     <div class="art-body">
       <?php foreach ($paragraphs as $i => $p):
           $isBlock = preg_match('/^<(h[1-6]|ul|ol|li|p|blockquote|div|pre|hr)\b/i', $p);
@@ -269,11 +265,15 @@ require __DIR__ . '/header.php';
         <?php endif; ?>
 
         <?php if (in_array($i, $bannerAfter, true)): ?>
-          <div class="jb-inline jb-slot" data-jb-inline-slot>
+          <div class="jb-inline jb-slot" data-jb-inline-slot data-jb-placement="article_inline">
             <div class="jb-skeleton-inline"></div>
           </div>
         <?php endif; ?>
       <?php endforeach; ?>
+    </div>
+
+    <div class="jb-featured jb-slot" data-jb-featured-slot="1" data-jb-placement="article_bottom">
+      <div class="jb-skeleton-inline"></div>
     </div>
 
     <?= render_adsense('article_bottom') ?>
@@ -749,10 +749,10 @@ require __DIR__ . '/header.php';
     </div>
 
     <div class="sidebar-block">
-      <p class="sidebar-title"><i data-lucide="sparkles"></i> عروض JanaBio</p>
+      <p class="sidebar-title promo-title"><i data-lucide="sparkles"></i> عروض مميزة — JanaBio</p>
       <div id="jb-sidebar-promos">
-        <?php for ($i = 0; $i < 3; $i++): ?>
-          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>"><div class="jb-skeleton" style="width:64px;height:64px;border-radius:4px;flex-shrink:0;"></div></div>
+        <?php for ($i = 0; $i < 4; $i++): ?>
+          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>" data-jb-placement="sidebar"><div class="jb-skeleton" style="width:66px;height:66px;border-radius:8px;flex-shrink:0;"></div></div>
         <?php endfor; ?>
       </div>
     </div>

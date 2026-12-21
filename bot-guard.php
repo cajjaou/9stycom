@@ -115,6 +115,16 @@ function bot_guard_ensure_schema(PDO $pdo): void
         }
     }
 
+    // Add placement column to jb_promo_clicks so dashboard knows exact click slot
+    try {
+        $pdo->query("SELECT placement FROM `jb_promo_clicks` LIMIT 1");
+    } catch (Throwable $e) {
+        try {
+            $pdo->exec("ALTER TABLE `jb_promo_clicks` ADD COLUMN `placement` VARCHAR(40) NOT NULL DEFAULT 'unknown' AFTER `post_id`, ADD INDEX `idx_jbpc_placement` (`placement`)");
+        } catch (Throwable $ex) {
+        }
+    }
+
     // Seed default bot-guard settings if not yet present
     try {
         $defaults = [

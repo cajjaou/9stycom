@@ -40,6 +40,10 @@ require __DIR__ . '/header.php';
 
     <?= render_adsense('home_top') ?>
 
+    <div class="jb-featured jb-slot" data-jb-featured-slot="0" data-jb-placement="category_top_banner">
+      <div class="jb-skeleton-inline"></div>
+    </div>
+
     <?php if (empty($posts)): ?>
       <p style="color:var(--ink-soft);">لا توجد أخبار في هذا القسم حاليا.</p>
     <?php endif; ?>
@@ -48,9 +52,9 @@ require __DIR__ . '/header.php';
       <?php
       $slotNum = 0;
       foreach ($posts as $i => $p):
-          if ($i > 0 && $i % 6 === 0):
+          if ($i > 0 && $i % 4 === 0):
               $slotNum++;
-              echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotNum . '"><div class="jb-skeleton"></div></div>';
+              echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotNum . '" data-jb-placement="category_feed"><div class="jb-skeleton"></div></div>';
           endif;
       ?>
         <a href="/<?= htmlspecialchars($p['slug']) ?>" class="post-card">
@@ -104,10 +108,10 @@ require __DIR__ . '/header.php';
     </div>
 
     <div class="sidebar-block">
-      <p class="sidebar-title">🌿 عروض JanaBio</p>
+      <p class="sidebar-title promo-title"><i data-lucide="sparkles"></i> عروض مميزة — JanaBio</p>
       <div id="jb-sidebar-promos">
-        <?php for ($i = 0; $i < 3; $i++): ?>
-          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>"><div class="jb-skeleton" style="width:64px;height:64px;border-radius:4px;flex-shrink:0;"></div></div>
+        <?php for ($i = 0; $i < 4; $i++): ?>
+          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>" data-jb-placement="sidebar"><div class="jb-skeleton" style="width:66px;height:66px;border-radius:8px;flex-shrink:0;"></div></div>
         <?php endfor; ?>
       </div>
     </div>

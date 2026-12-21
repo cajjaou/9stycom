@@ -64,7 +64,7 @@ if (!empty($posts)) {
     }
     
     // Sponsored banner slot at the end of the batch
-    echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotStart . '"><div class="jb-skeleton"></div></div>';
+    echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotStart . '" data-jb-placement="home_feed"><div class="jb-skeleton"></div></div>';
 }
 $html = ob_get_clean();
 

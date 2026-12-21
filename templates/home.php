@@ -60,15 +60,20 @@ require __DIR__ . '/header.php';
 
     <?= render_adsense('home_top') ?>
 
+    <!-- HIGH-VISIBILITY FEATURED BANNER (UNDER HERO) -->
+    <div class="jb-featured jb-slot" data-jb-featured-slot="0" data-jb-placement="home_top_banner">
+      <div class="jb-skeleton-inline"></div>
+    </div>
+
     <!-- FEED -->
     <h1 class="feed-title">أحدث الأخبار</h1>
     <div class="feed">
       <?php
       $slotNum = 0;
       foreach ($feedPosts as $i => $p):
-          if ($i > 0 && $i % 6 === 0):
+          if ($i > 0 && $i % 4 === 0):
               $slotNum++;
-              echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotNum . '"><div class="jb-skeleton"></div></div>';
+              echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotNum . '" data-jb-placement="home_feed"><div class="jb-skeleton"></div></div>';
           endif;
       ?>
         <a href="/<?= htmlspecialchars($p['slug']) ?>" class="post-card">
@@ -89,7 +94,7 @@ require __DIR__ . '/header.php';
         </a>
       <?php endforeach; ?>
 
-      <div class="jb-slot post-card sponsored" data-jb-slot="<?= ++$slotNum ?>"><div class="jb-skeleton"></div></div>
+      <div class="jb-slot post-card sponsored" data-jb-slot="<?= ++$slotNum ?>" data-jb-placement="home_feed"><div class="jb-skeleton"></div></div>
     </div>
 
     <div id="feed-sentinel" style="width: 100%; height: 20px; margin-top: 20px;"></div>
@@ -112,10 +117,10 @@ require __DIR__ . '/header.php';
     </div>
 
     <div class="sidebar-block">
-      <p class="sidebar-title"><i data-lucide="sparkles"></i> عروض JanaBio</p>
+      <p class="sidebar-title promo-title"><i data-lucide="sparkles"></i> عروض مميزة — JanaBio</p>
       <div id="jb-sidebar-promos">
-        <?php for ($i = 0; $i < 3; $i++): ?>
-          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>"><div class="jb-skeleton" style="width:64px;height:64px;border-radius:4px;flex-shrink:0;"></div></div>
+        <?php for ($i = 0; $i < 4; $i++): ?>
+          <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>" data-jb-placement="sidebar"><div class="jb-skeleton" style="width:66px;height:66px;border-radius:8px;flex-shrink:0;"></div></div>
         <?php endfor; ?>
       </div>
     </div>

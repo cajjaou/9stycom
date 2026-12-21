@@ -3333,8 +3333,21 @@ try {
         $total_pages = max(1, (int)ceil($total / $per_page));
         $pagedBanners = array_slice($banners, $offset, $per_page);
 
-        // إجمالي النقرات + إحصائيات عامة (المخصصة + JanaBio)
-        $stats = ['total_clicks' => 0, 'total_unique_ips' => 0, 'top_banner' => '—'];
+        // إجمالي النقرات + إحصائيات عامة + توزيع أماكن النقرات (المخصصة + JanaBio)
+        $placementLabels = [
+            'home_top_banner'     => 'أعلى الرئيسية (تحت الخبر الرئيسي)',
+            'home_feed'           => 'داخل خلاصة الرئيسية',
+            'category_top_banner' => 'أعلى صفحة القسم',
+            'category_feed'       => 'داخل خلاصة القسم',
+            'article_top'         => 'بداية المقال (تحت الصورة)',
+            'article_inline'      => 'داخل نص المقال',
+            'article_bottom'      => 'نهاية المقال',
+            'sidebar'             => 'القائمة الجانبية (Sidebar)',
+            'mobile_sticky'       => 'الشريط السفلي للموبايل',
+            'unknown'             => 'غير محدد (نقرات قديمة)',
+        ];
+        $stats = ['total_clicks' => 0, 'total_unique_ips' => 0, 'top_banner' => '—', 'top_placement' => '—'];
+        $placementStats = [];
         try {
             $s = $pdo->query("
                 SELECT COUNT(*) AS total_clicks,
@@ -3354,6 +3367,30 @@ try {
                 $topPid = (string)$top['product_id'];
                 $stats['top_banner'] = $nameMap[$topPid] ?? $topPid;
             }
+            $plRows = $pdo->query("
+                SELECT COALESCE(NULLIF(placement, ''), 'unknown') AS placement,
+                       COUNT(*) AS clicks,
+                       COUNT(DISTINCT ip_hash) AS unique_ips
+                FROM jb_promo_clicks
+                WHERE $botFilterNoAlias
+                GROUP BY placement
+                ORDER BY clicks DESC
+            ")->fetchAll();
+            $plTotal = max(1, $stats['total_clicks']);
+            foreach ($plRows as $pr) {
+                $key = (string)$pr['placement'];
+                $clicks = (int)$pr['clicks'];
+                $placementStats[] = [
+                    'placement'  => $key,
+                    'label'      => $placementLabels[$key] ?? $key,
+                    'clicks'     => $clicks,
+                    'unique_ips' => (int)$pr['unique_ips'],
+                    'pct'        => round(($clicks / $plTotal) * 100, 1),
+                ];
+            }
+            if (!empty($placementStats)) {
+                $stats['top_placement'] = $placementStats[0]['label'];
+            }
         } catch (Exception $e) {}
 
         echo json_encode([
@@ -3361,6 +3398,8 @@ try {
             'banners' => $pagedBanners,
             'affiliate_code' => $affCode,
             'stats' => $stats,
+            'placement_stats' => $placementStats,
+            'placement_labels' => $placementLabels,
             'pagination' => ['page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => $total_pages],
         ]);
     } catch (Exception $e) {
@@ -3392,14 +3431,46 @@ try {
                 $cnt->execute([$slug, $legacyId]);
                 $total = (int)$cnt->fetchColumn();
 
+                $placementLabels = [
+                    'home_top_banner'     => 'أعلى الرئيسية',
+                    'home_feed'           => 'خلاصة الرئيسية',
+                    'category_top_banner' => 'أعلى القسم',
+                    'category_feed'       => 'خلاصة القسم',
+                    'article_top'         => 'بداية المقال',
+                    'article_inline'      => 'داخل المقال',
+                    'article_bottom'      => 'نهاية المقال',
+                    'sidebar'             => 'القائمة الجانبية',
+                    'mobile_sticky'       => 'شريط الموبايل',
+                    'unknown'             => 'غير محدد',
+                ];
+
                 $stmt = $pdo->prepare("
-                    SELECT id, page_url, device_type, ip_hash, referrer, clicked_at, post_id, user_agent
+                    SELECT id, COALESCE(NULLIF(placement, ''), 'unknown') AS placement,
+                           page_url, device_type, ip_hash, referrer, clicked_at, post_id, user_agent
                     FROM jb_promo_clicks
                     WHERE product_id IN (?, ?) AND $botFilter
                     ORDER BY clicked_at DESC LIMIT $per_page OFFSET $offset
                 ");
                 $stmt->execute([$slug, $legacyId]);
                 $clicks = $stmt->fetchAll();
+
+                $plStmt = $pdo->prepare("
+                    SELECT COALESCE(NULLIF(placement, ''), 'unknown') AS placement, COUNT(*) AS clicks
+                    FROM jb_promo_clicks
+                    WHERE product_id IN (?, ?) AND $botFilter
+                    GROUP BY placement
+                    ORDER BY clicks DESC
+                ");
+                $plStmt->execute([$slug, $legacyId]);
+                $plBreakdown = [];
+                foreach ($plStmt->fetchAll() as $pr) {
+                    $key = (string)$pr['placement'];
+                    $plBreakdown[] = [
+                        'placement' => $key,
+                        'label'     => $placementLabels[$key] ?? $key,
+                        'clicks'    => (int)$pr['clicks'],
+                    ];
+                }
 
                 // إحصائيات
                 $s = $pdo->prepare("
@@ -3413,6 +3484,8 @@ try {
                 echo json_encode([
                     'success' => true,
                     'clicks' => $clicks,
+                    'placement_breakdown' => $plBreakdown,
+                    'placement_labels' => $placementLabels,
                     'summary' => [
                         'total' => $total,
                         'unique_ips' => (int)($summary['ips'] ?? 0),

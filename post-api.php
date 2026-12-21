@@ -272,7 +272,7 @@ ob_start();
         <?php endif; ?>
 
         <?php if (in_array($i, $bannerAfter, true)): ?>
-          <div class="jb-inline jb-slot" data-jb-inline-slot>
+          <div class="jb-inline jb-slot" data-jb-inline-slot data-jb-placement="article_inline">
             <div class="jb-skeleton-inline"></div>
           </div>
         <?php endif; ?>

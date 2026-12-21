@@ -24,6 +24,7 @@ $hash = $_GET['hash'] ?? '';
 $productId = null;
 $postId    = null;
 $pageUrl   = null;
+$placement = 'unknown';
 
 if (!empty($hash)) {
     // Decode URL-safe Base64
@@ -38,7 +39,10 @@ if (!empty($hash)) {
         if (is_array($data)) {
             $productId = $data['p'] ?? null;
             $postId    = !empty($data['art']) ? (int)$data['art'] : null;
-            $pageUrl   = !empty($data['u']) ? substr($data['u'], 0, 500) : null;
+            $pageUrl   = !empty($data['u']) ? substr((string)$data['u'], 0, 500) : null;
+            if (!empty($data['pl'])) {
+                $placement = (string)$data['pl'];
+            }
         }
     }
 }
@@ -48,6 +52,14 @@ if (!$productId) {
     $productId = $_GET['pid'] ?? null;
     $postId    = isset($_GET['post_id']) && $_GET['post_id'] !== '' ? (int)$_GET['post_id'] : null;
 }
+if ($placement === 'unknown' && !empty($_GET['placement'])) {
+    $placement = (string)$_GET['placement'];
+}
+$placement = strtolower(preg_replace('/[^a-z0-9_]/i', '', $placement));
+if ($placement === '') {
+    $placement = 'unknown';
+}
+$placement = substr($placement, 0, 40);
 
 if (!$productId) {
     http_response_code(400);
@@ -117,21 +129,30 @@ if (!empty($guard['is_human'])) {
     try {
         $stmt = $pdo->prepare("
             INSERT INTO jb_promo_clicks
-                (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer, is_bot, bot_name)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
+                (product_id, post_id, placement, page_url, device_type, user_agent, ip_hash, referrer, is_bot, bot_name)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
         ");
-        $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
+        $stmt->execute([$productId, $postId, $placement, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
     } catch (Exception $e) {
-        // Fallback if is_bot column isn't added yet
+        // Fallback if placement/is_bot columns aren't added yet
         try {
             $stmt = $pdo->prepare("
                 INSERT INTO jb_promo_clicks
-                    (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer, is_bot, bot_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL)
             ");
             $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
         } catch (Exception $e2) {
-            error_log('jb_promo_clicks insert failed: ' . $e2->getMessage());
+            try {
+                $stmt = $pdo->prepare("
+                    INSERT INTO jb_promo_clicks
+                        (product_id, post_id, page_url, device_type, user_agent, ip_hash, referrer)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                ");
+                $stmt->execute([$productId, $postId, $pageUrl, $deviceType, $userAgent, $ipHash, $referrer]);
+            } catch (Exception $e3) {
+                error_log('jb_promo_clicks insert failed: ' . $e3->getMessage());
+            }
         }
     }
 }
@@ -144,6 +165,7 @@ $targetUrl = $baseUrl . (str_contains($baseUrl, '?') ? '&' : '?')
         'utm_source'   => '9sty',
         'utm_medium'   => 'banner',
         'utm_campaign' => $campaign,
+        'utm_content'  => $placement,
     ]);
 
 header('Location: ' . $targetUrl, true, 302);
