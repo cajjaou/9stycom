@@ -736,9 +736,11 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
 
     var mediaHtml = '';
     if (item.youtube_id) {
+      var ytEmbedBase = 'https://www.youtube-nocookie.com/embed/' + esc(item.youtube_id) + '?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&loop=1&playlist=' + esc(item.youtube_id);
       mediaHtml =
+        '<img class="reel-bg-blur" src="' + esc(item.image) + '" alt="" aria-hidden="true" onerror="this.style.display=\'none\';">' +
         '<div class="reel-media-wrap">' +
-          '<iframe class="reel-yt-frame" src="https://www.youtube-nocookie.com/embed/' + esc(item.youtube_id) + '?rel=0&modestbranding=1&playsinline=1" title="' + esc(item.title) + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>' +
+          '<iframe class="reel-yt-frame" data-yt-id="' + esc(item.youtube_id) + '" data-yt-src="' + ytEmbedBase + '" data-muted="1" src="" title="' + esc(item.title) + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>' +
         '</div>';
     } else {
       mediaHtml =
@@ -752,6 +754,12 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       mediaHtml +
       '<div class="reel-gradient"></div>' +
       '<div class="reel-actions">' +
+        (item.youtube_id
+          ? '<button type="button" class="reel-action-btn" data-action="mute" aria-label="تبديل الصوت">' +
+              '<span class="reel-action-circle"><i data-lucide="volume-x"></i></span>' +
+              '<span data-mute-label>صامت</span>' +
+            '</button>'
+          : '') +
         '<button type="button" class="reel-action-btn" data-action="comment">' +
           '<span class="reel-action-circle"><i data-lucide="message-circle"></i><span class="reel-action-badge reel-cmt-badge-' + item.id + '">' + Number(item.comments_count || 0) + '</span></span>' +
           '<span>تعليق</span>' +
@@ -776,6 +784,30 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         '<a class="reel-cta-btn" href="' + esc(item.article_url || '/') + '">' + esc(item.cta_label || 'اقرأ المقال الكامل ←') + '</a>' +
         '<div class="reel-swipe-hint">⌃</div>' +
       '</div>';
+
+    var muteBtn = sec.querySelector('[data-action="mute"]');
+    if (muteBtn) {
+      muteBtn.addEventListener('click', function () {
+        var iframe = sec.querySelector('iframe.reel-yt-frame');
+        if (!iframe) return;
+        var isMuted = iframe.getAttribute('data-muted') !== '0';
+        var label = muteBtn.querySelector('[data-mute-label]');
+        var iconWrap = muteBtn.querySelector('.reel-action-circle');
+        if (isMuted) {
+          iframe.setAttribute('data-muted', '0');
+          sendYtCommand(iframe, 'unMute');
+          sendYtCommand(iframe, 'playVideo');
+          if (label) label.textContent = 'صوت';
+          if (iconWrap) iconWrap.innerHTML = '<i data-lucide="volume-2"></i>';
+        } else {
+          iframe.setAttribute('data-muted', '1');
+          sendYtCommand(iframe, 'mute');
+          if (label) label.textContent = 'صامت';
+          if (iconWrap) iconWrap.innerHTML = '<i data-lucide="volume-x"></i>';
+        }
+        refreshIcons();
+      });
+    }
 
     sec.querySelector('[data-action="comment"]').addEventListener('click', function () {
       openCommentsSheet(item.id, Number(sec.getAttribute('data-comments-count') || 0));
@@ -806,10 +838,59 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     return sec;
   }
 
+  function sendYtCommand(iframe, func) {
+    if (!iframe || !iframe.contentWindow) return;
+    try {
+      iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func: func, args: [] }), '*');
+    } catch (e) {}
+  }
+
+  function stopAllYouTubeExcept(activeSlide) {
+    feed.querySelectorAll('.reel-slide iframe.reel-yt-frame').forEach(function (iframe) {
+      var owner = iframe.closest('.reel-slide');
+      if (owner === activeSlide) return;
+      if (iframe.getAttribute('src')) {
+        sendYtCommand(iframe, 'mute');
+        sendYtCommand(iframe, 'pauseVideo');
+        sendYtCommand(iframe, 'stopVideo');
+        // Unload src completely so background audio can never leak on mobile browsers
+        iframe.setAttribute('src', '');
+      }
+    });
+  }
+
+  function playSlideYouTube(slide) {
+    var iframe = slide ? slide.querySelector('iframe.reel-yt-frame') : null;
+    if (!iframe) return;
+    var baseSrc = iframe.getAttribute('data-yt-src') || '';
+    if (!baseSrc) return;
+    var mutedFlag = iframe.getAttribute('data-muted') === '0' ? '0' : '1';
+    if (!iframe.getAttribute('src')) {
+      iframe.setAttribute('src', baseSrc + '&autoplay=1&mute=' + mutedFlag);
+    } else {
+      sendYtCommand(iframe, mutedFlag === '1' ? 'mute' : 'unMute');
+      sendYtCommand(iframe, 'playVideo');
+    }
+  }
+
   var slideObserver = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
-      if (!entry.isIntersecting || entry.intersectionRatio < 0.55) return;
       var slide = entry.target;
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.55) {
+        var leavingIframe = slide.querySelector('iframe.reel-yt-frame');
+        if (leavingIframe && leavingIframe.getAttribute('src')) {
+          sendYtCommand(leavingIframe, 'mute');
+          sendYtCommand(leavingIframe, 'pauseVideo');
+          sendYtCommand(leavingIframe, 'stopVideo');
+          leavingIframe.setAttribute('src', '');
+        }
+        return;
+      }
+
+      // Stop every other YouTube Reel immediately and play this one automatically
+      stopAllYouTubeExcept(slide);
+      playSlideYouTube(slide);
+
       var allSlides = feed.querySelectorAll('.reel-slide');
       var idx = Array.prototype.indexOf.call(allSlides, slide);
 
