@@ -453,6 +453,75 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     50% { transform: translateY(-4px); }
   }
 
+  /* Full-screen Sponsored Banner Reel Slide */
+  .reel-slide.reel-ad-slide {
+    background: #102135;
+  }
+  .reel-ad-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--yellow);
+    color: var(--navy);
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 4px 12px;
+    border-radius: 999px;
+    box-shadow: 0 4px 12px rgba(241, 208, 37, 0.35);
+  }
+  .reel-ad-discount {
+    display: inline-flex;
+    align-items: center;
+    background: #ef4444;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 800;
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+  .reel-ad-price {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--yellow);
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  }
+  .reel-ad-price s {
+    font-size: 14px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.65);
+  }
+  .reel-ad-actions-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 6px;
+  }
+  .reel-ad-actions-row .reel-cta-btn {
+    flex: 1;
+    margin-top: 0;
+  }
+  .reel-skip-btn {
+    height: 48px;
+    padding: 0 16px;
+    border-radius: 14px;
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    background: rgba(28, 52, 82, 0.72);
+    backdrop-filter: blur(8px);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background .15s ease, border-color .15s ease;
+  }
+  .reel-skip-btn:hover { background: rgba(28, 52, 82, 0.95); border-color: var(--yellow); }
+
   /* Desktop prev/next navigation arrows */
   .reels-desktop-nav {
     display: none;
@@ -722,6 +791,9 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   var hasMore = true;
   var jbProducts = [];
   var activeCommentPostId = 0;
+  var contentSlidesCount = 0;
+  var adSlideCursor = 0;
+  var AD_EVERY_N_SLIDES = 4;
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -744,11 +816,11 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     }
   }
 
-  function buildPromoTrackUrl(productId, postId) {
+  function buildPromoTrackUrl(productId, postId, placement) {
     var payload = JSON.stringify({
       p: productId,
       art: postId || '',
-      pl: 'short_reel',
+      pl: placement || 'short_reel',
       u: window.location.pathname || '/'
     });
     var encoded = btoa(unescape(encodeURIComponent(payload)))
@@ -762,8 +834,65 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       var p = jbProducts[idx % jbProducts.length];
       var postId = el.getAttribute('data-post-id') || '';
       var priceTxt = p.price ? (' — <strong>' + esc(p.price) + ' DH</strong>') : '';
-      el.innerHTML = '<a class="reel-promo-chip" href="' + buildPromoTrackUrl(p.id, postId) + '" target="_blank" rel="nofollow sponsored">عرض مميز: ' + esc(p.name) + priceTxt + '</a>';
+      el.innerHTML = '<a class="reel-promo-chip" href="' + buildPromoTrackUrl(p.id, postId, 'short_reel') + '" target="_blank" rel="nofollow sponsored">عرض مميز: ' + esc(p.name) + priceTxt + '</a>';
       el.classList.add('filled');
+    });
+  }
+
+  function createAdSlide(product) {
+    var sec = document.createElement('section');
+    sec.className = 'reel-slide reel-ad-slide';
+    sec.setAttribute('data-is-ad', '1');
+
+    var price = parseFloat(product.price);
+    var oldPrice = parseFloat(product.promo_price);
+    var pct = (price > 0 && oldPrice > price) ? Math.round(((oldPrice - price) / oldPrice) * 100) : 0;
+    var discHtml = pct > 0 ? '<span class="reel-ad-discount">تخفيض -' + pct + '%</span>' : '';
+    var priceHtml = product.price
+      ? '<div class="reel-ad-price">' + esc(product.price) + ' MAD' + (product.promo_price ? '<s>' + esc(product.promo_price) + ' MAD</s>' : '') + '</div>'
+      : '';
+    var trackHref = buildPromoTrackUrl(product.id, '', 'short_reel_slide');
+    var ctaText = (price > 0) ? 'اطلب الآن ←' : 'اكتشف العرض ←';
+    var badgeLabel = product.tag || 'إعلان • عرض مميز';
+
+    sec.innerHTML =
+      '<img class="reel-bg" src="' + esc(product.image) + '" alt="' + esc(product.name) + '" loading="lazy" onerror="this.onerror=null;this.src=\'<?= FALLBACK_IMAGE ?>\';">' +
+      '<div class="reel-gradient"></div>' +
+      '<div class="reel-content">' +
+        '<div class="reel-meta-row" style="padding-left:0;">' +
+          '<span class="reel-ad-badge">★ ' + esc(badgeLabel) + '</span>' +
+          discHtml +
+        '</div>' +
+        '<h2 class="reel-title" style="padding-left:0;">' + esc(product.name) + '</h2>' +
+        priceHtml +
+        '<div class="reel-ad-actions-row">' +
+          '<a class="reel-cta-btn" href="' + trackHref + '" target="_blank" rel="nofollow sponsored">' + ctaText + '</a>' +
+          '<button type="button" class="reel-skip-btn" data-action="skip-ad">تخطي ↓</button>' +
+        '</div>' +
+        '<div class="reel-swipe-hint">⌃</div>' +
+      '</div>';
+
+    var skipBtn = sec.querySelector('[data-action="skip-ad"]');
+    if (skipBtn) {
+      skipBtn.addEventListener('click', function () {
+        feed.scrollBy({ top: feed.clientHeight, behavior: 'smooth' });
+      });
+    }
+    return sec;
+  }
+
+  function injectPendingAdSlides() {
+    if (!jbProducts.length) return;
+    var contentSlides = feed.querySelectorAll('.reel-slide[data-post-id]');
+    contentSlides.forEach(function (slide, idx) {
+      var pos = idx + 1;
+      if (pos % AD_EVERY_N_SLIDES === 0 && !slide.getAttribute('data-ad-after')) {
+        slide.setAttribute('data-ad-after', '1');
+        var prod = jbProducts[adSlideCursor % jbProducts.length];
+        adSlideCursor++;
+        var adNode = createAdSlide(prod);
+        slide.parentNode.insertBefore(adNode, slide.nextSibling);
+      }
     });
   }
 
@@ -936,8 +1065,15 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     items.forEach(function (item) {
       var node = createSlide(item);
       if (node) {
+        contentSlidesCount++;
         feed.appendChild(node);
         slideObserver.observe(node);
+        if (jbProducts.length && contentSlidesCount % AD_EVERY_N_SLIDES === 0) {
+          node.setAttribute('data-ad-after', '1');
+          var prod = jbProducts[adSlideCursor % jbProducts.length];
+          adSlideCursor++;
+          feed.appendChild(createAdSlide(prod));
+        }
       }
     });
     applyPromoChips();
@@ -967,7 +1103,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   appendItems(initialItems);
   trackedIds[initialItems[0].id] = true;
 
-  // Fetch promo products for compact sponsor chips inside Reels
+  // Fetch promo products for compact sponsor chips AND full-screen banner slides inside Reels
   fetch('/banners-api.php')
     .then(function (r) { return r.json(); })
     .then(function (products) {
@@ -975,6 +1111,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         products.sort(function () { return Math.random() - 0.5; });
         jbProducts = products;
         applyPromoChips();
+        injectPendingAdSlides();
       }
     })
     .catch(function () {});
