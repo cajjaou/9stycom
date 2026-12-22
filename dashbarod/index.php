@@ -242,6 +242,10 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
               <span class="nav-icon"><i data-lucide="folder-tree"></i></span>
               <span>الأقسام</span>
             </a>
+            <a class="nav-item" href="/post-generator.php" target="_blank">
+              <span class="nav-icon"><i data-lucide="image-plus"></i></span>
+              <span>مولّد صور السوشيال</span>
+            </a>
           </nav>
         </div>
 
