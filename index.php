@@ -54,7 +54,11 @@ if ($article) {
         'category_id' => $article['category_id'] ?? null,
         'page_url'    => '/' . $article['slug'],
     ]);
-    require __DIR__ . '/templates/post.php';
+    if ($isShortPost) {
+        require __DIR__ . '/templates/short-post.php';
+    } else {
+        require __DIR__ . '/templates/post.php';
+    }
     exit;
 }
 

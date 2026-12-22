@@ -3344,6 +3344,7 @@ try {
             'article_bottom'      => 'نهاية المقال',
             'sidebar'             => 'القائمة الجانبية (Sidebar)',
             'mobile_sticky'       => 'الشريط السفلي للموبايل',
+            'short_reel'          => 'داخل ريلز المنشورات القصيرة',
             'unknown'             => 'غير محدد (نقرات قديمة)',
         ];
         $stats = ['total_clicks' => 0, 'total_unique_ips' => 0, 'top_banner' => '—', 'top_placement' => '—'];
@@ -3441,6 +3442,7 @@ try {
                     'article_bottom'      => 'نهاية المقال',
                     'sidebar'             => 'القائمة الجانبية',
                     'mobile_sticky'       => 'شريط الموبايل',
+                    'short_reel'          => 'ريلز المنشورات القصيرة',
                     'unknown'             => 'غير محدد',
                 ];
 
