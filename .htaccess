@@ -34,6 +34,11 @@ RewriteRule ^api/(.+?)/?$ api/index.php?route=$1 [L,QSA]
 # Protected API Documentation (Admin only)
 RewriteRule ^api-docs/?$ dashbarod/api-docs.php [L,QSA]
 
+# Dashboard clean SPA routes (/dashbarod/news, /dashbarod/posts/create, /dashbarod/shares, etc.)
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^dashbarod/(.+?)/?$ dashbarod/index.php [L,QSA]
+
 
 # Options bach tban rassail errors chwia (khtiyari, testih)
 # Options -MultiViews

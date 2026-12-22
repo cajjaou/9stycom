@@ -87,7 +87,7 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
 <html lang="ar" dir="rtl">
 
 <head>
-
+  <base href="/dashbarod/">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>لوحة التحكم | أخبار المغرب</title>
@@ -210,29 +210,35 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
         </div>
 
         <div class="sidebar-section">
-          <span class="section-label">الرئيسية</span>
+          <span class="section-label">الإحصائيات والحماية</span>
           <nav class="nav-list">
-            <a class="nav-item active" id="menu-overview" onclick="loadSection('overview')">
+            <a class="nav-item active" id="menu-overview" href="/dashbarod/overview" onclick="event.preventDefault(); loadSection('overview')">
               <span class="nav-icon"><i data-lucide="layout-dashboard"></i></span>
               <span>لوحة القيادة</span>
             </a>
-            <a class="nav-item" id="menu-analytics" onclick="loadSection('analytics')">
+            <a class="nav-item" id="menu-analytics" href="/dashbarod/analytics" onclick="event.preventDefault(); loadSection('analytics')">
               <span class="nav-icon"><i data-lucide="line-chart"></i></span>
               <span>التحليلات والإحصائيات</span>
             </a>
-            <a class="nav-item" id="menu-bots" onclick="loadSection('bots')">
+            <a class="nav-item" id="menu-bots" href="/dashbarod/bots" onclick="event.preventDefault(); loadSection('bots')">
               <span class="nav-icon"><i data-lucide="shield-alert"></i></span>
-              <span>حماية البوتات (Firewall)</span>
+              <span>حماية البوتات</span>
             </a>
-            <a class="nav-item" id="menu-posts" onclick="loadSection('posts')">
+          </nav>
+        </div>
+
+        <div class="sidebar-section">
+          <span class="section-label">المحتوى والأخبار</span>
+          <nav class="nav-list">
+            <a class="nav-item" id="menu-posts" href="/dashbarod/news" onclick="event.preventDefault(); loadSection('posts')">
               <span class="nav-icon"><i data-lucide="newspaper"></i></span>
               <span>الأخبار والمقالات</span>
             </a>
-            <a class="nav-item" id="menu-shortposts" onclick="loadSection('shortposts')">
+            <a class="nav-item" id="menu-shortposts" href="/dashbarod/posts" onclick="event.preventDefault(); loadSection('shortposts')">
               <span class="nav-icon"><i data-lucide="zap"></i></span>
               <span>المنشورات القصيرة</span>
             </a>
-            <a class="nav-item" id="menu-categories" onclick="loadSection('categories')">
+            <a class="nav-item" id="menu-categories" href="/dashbarod/categories" onclick="event.preventDefault(); loadSection('categories')">
               <span class="nav-icon"><i data-lucide="folder-tree"></i></span>
               <span>الأقسام</span>
             </a>
@@ -240,55 +246,61 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
         </div>
 
         <div class="sidebar-section">
-          <span class="section-label">الإدارة</span>
+          <span class="section-label">المشاركات والتفاعل</span>
           <nav class="nav-list">
-            <a class="nav-item" id="menu-adsense" onclick="loadSection('adsense')">
-              <span class="nav-icon"><i data-lucide="megaphone"></i></span>
-              <span>إعلانات أدسنس</span>
-            </a>
-            <a class="nav-item" id="menu-banners" onclick="loadSection('banners')">
-              <span class="nav-icon"><i data-lucide="image"></i></span>
-              <span>البنرات المخصصة</span>
-            </a>
-            <a class="nav-item" id="menu-comments" onclick="loadSection('comments')">
-              <span class="nav-icon"><i data-lucide="messages-square"></i></span>
-              <span>التعليقات</span>
-            </a>
-            <a class="nav-item" id="menu-subscribers" onclick="loadSection('subscribers')">
-              <span class="nav-icon"><i data-lucide="mail"></i></span>
-              <span>المشتركون والبريد</span>
-            </a>
-            <a class="nav-item" id="menu-users" onclick="loadSection('users')">
-              <span class="nav-icon"><i data-lucide="users"></i></span>
-              <span>المستخدمون</span>
-            </a>
-            <a class="nav-item" id="menu-shortlinks" onclick="loadSection('shortlinks')">
-              <span class="nav-icon"><i data-lucide="link-2"></i></span>
-              <span>الروابط المختصرة</span>
-            </a>
-            <a class="nav-item" id="menu-shares" onclick="loadSection('shares')">
+            <a class="nav-item" id="menu-shares" href="/dashbarod/shares" onclick="event.preventDefault(); loadSection('shares')">
               <span class="nav-icon"><i data-lucide="share-2"></i></span>
               <span>تتبع المشاركات (SI)</span>
             </a>
+            <a class="nav-item" id="menu-shortlinks" href="/dashbarod/shortlinks" onclick="event.preventDefault(); loadSection('shortlinks')">
+              <span class="nav-icon"><i data-lucide="link-2"></i></span>
+              <span>الروابط المختصرة</span>
+            </a>
+            <a class="nav-item" id="menu-comments" href="/dashbarod/comments" onclick="event.preventDefault(); loadSection('comments')">
+              <span class="nav-icon"><i data-lucide="messages-square"></i></span>
+              <span>التعليقات</span>
+            </a>
+            <a class="nav-item" id="menu-subscribers" href="/dashbarod/subscribers" onclick="event.preventDefault(); loadSection('subscribers')">
+              <span class="nav-icon"><i data-lucide="mail"></i></span>
+              <span>المشتركون والبريد</span>
+            </a>
           </nav>
         </div>
-        
+
         <div class="sidebar-section">
-          <span class="section-label">النظام</span>
+          <span class="section-label">الإعلانات والأرباح</span>
           <nav class="nav-list">
-            <a class="nav-item" id="menu-apilogs" onclick="loadSection('apilogs')">
+            <a class="nav-item" id="menu-banners" href="/dashbarod/banners" onclick="event.preventDefault(); loadSection('banners')">
+              <span class="nav-icon"><i data-lucide="image"></i></span>
+              <span>البنرات المخصصة</span>
+            </a>
+            <a class="nav-item" id="menu-adsense" href="/dashbarod/adsense" onclick="event.preventDefault(); loadSection('adsense')">
+              <span class="nav-icon"><i data-lucide="megaphone"></i></span>
+              <span>إعلانات أدسنس</span>
+            </a>
+          </nav>
+        </div>
+
+        <div class="sidebar-section">
+          <span class="section-label">النظام والإعدادات</span>
+          <nav class="nav-list">
+            <a class="nav-item" id="menu-users" href="/dashbarod/users" onclick="event.preventDefault(); loadSection('users')">
+              <span class="nav-icon"><i data-lucide="users"></i></span>
+              <span>المستخدمون</span>
+            </a>
+            <a class="nav-item" id="menu-apilogs" href="/dashbarod/apilogs" onclick="event.preventDefault(); loadSection('apilogs')">
               <span class="nav-icon"><i data-lucide="history"></i></span>
-              <span>سجل API (History)</span>
+              <span>سجل API</span>
             </a>
             <a class="nav-item" href="/api-docs" target="_blank">
               <span class="nav-icon"><i data-lucide="book-open-check"></i></span>
               <span>توثيق ومفاتيح API</span>
             </a>
-            <a class="nav-item" id="menu-trash" onclick="loadSection('trash')">
+            <a class="nav-item" id="menu-trash" href="/dashbarod/trash" onclick="event.preventDefault(); loadSection('trash')">
               <span class="nav-icon"><i data-lucide="trash-2"></i></span>
               <span>سلة المهملات</span>
             </a>
-            <a class="nav-item" id="menu-settings" onclick="loadSection('settings')">
+            <a class="nav-item" id="menu-settings" href="/dashbarod/settings" onclick="event.preventDefault(); loadSection('settings')">
               <span class="nav-icon"><i data-lucide="settings"></i></span>
               <span>الإعدادات و APIs</span>
             </a>

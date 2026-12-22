@@ -150,11 +150,73 @@ var SECTION_META = {
   trash: { title: 'سلة المهملات', subtitle: 'العناصر المحذوفة — استعادتها أو حذفها نهائياً' }
 };
 
-function loadSection(name) {
+var DASH_SECTION_PATHS = {
+  overview: '/dashbarod/overview',
+  analytics: '/dashbarod/analytics',
+  bots: '/dashbarod/bots',
+  posts: '/dashbarod/news',
+  shortposts: '/dashbarod/posts',
+  categories: '/dashbarod/categories',
+  shares: '/dashbarod/shares',
+  shortlinks: '/dashbarod/shortlinks',
+  comments: '/dashbarod/comments',
+  subscribers: '/dashbarod/subscribers',
+  banners: '/dashbarod/banners',
+  adsense: '/dashbarod/adsense',
+  users: '/dashbarod/users',
+  apilogs: '/dashbarod/apilogs',
+  trash: '/dashbarod/trash',
+  settings: '/dashbarod/settings'
+};
+
+function pushDashboardPath(path) {
+  try {
+    if (window.location.pathname !== path) {
+      history.pushState({ dashPath: path }, '', path);
+    }
+  } catch (e) {}
+}
+
+function resolveDashboardRoute(pathname) {
+  var clean = (pathname || '').replace(/\/+$/, '');
+  var m;
+  if ((m = clean.match(/^\/dashbarod\/news\/create$/i))) return { type: 'post_editor', id: null };
+  if ((m = clean.match(/^\/dashbarod\/news\/edit\/(\d+)$/i))) return { type: 'post_editor', id: m[1] };
+  if ((m = clean.match(/^\/dashbarod\/posts\/create$/i))) return { type: 'short_editor', id: null };
+  if ((m = clean.match(/^\/dashbarod\/posts\/edit\/(\d+)$/i))) return { type: 'short_editor', id: m[1] };
+
+  for (var key in DASH_SECTION_PATHS) {
+    if (DASH_SECTION_PATHS[key].toLowerCase() === clean.toLowerCase()) {
+      return { type: 'section', name: key };
+    }
+  }
+  return null;
+}
+
+function navigateFromCurrentUrl() {
+  var route = resolveDashboardRoute(window.location.pathname);
+  if (route) {
+    if (route.type === 'post_editor') {
+      loadPostEditor(route.id, false);
+    } else if (route.type === 'short_editor') {
+      loadShortPostEditor(route.id, false);
+    } else if (route.type === 'section') {
+      loadSection(route.name, false);
+    }
+    return true;
+  }
+  return false;
+}
+
+function loadSection(name, pushUrl = true) {
   closeMobileMenu();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-' + name);
   if (menu) menu.classList.add('active');
+
+  if (pushUrl && DASH_SECTION_PATHS[name]) {
+    pushDashboardPath(DASH_SECTION_PATHS[name]);
+  }
 
   var meta = SECTION_META[name] || { title: 'لوحة التحكم', subtitle: '' };
   document.getElementById('page-title').textContent = meta.title;
@@ -2772,11 +2834,14 @@ function urlNewShortPost() {
   loadShortPostEditor(null);
 }
 
-function loadShortPostEditor(id) {
+function loadShortPostEditor(id, pushUrl = true) {
   closeMobileMenu();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-shortposts');
   if (menu) menu.classList.add('active');
+  if (pushUrl) {
+    pushDashboardPath(id ? ('/dashbarod/posts/edit/' + id) : '/dashbarod/posts/create');
+  }
 
   document.getElementById('page-title').textContent = id ? 'تعديل المنشور القصير #' + id : 'إضافة منشور قصير جديد (Short Post)';
   document.getElementById('page-subtitle').textContent = 'محرر المنشورات السريعة الاحترافي | محرر مرئي، كود HTML، صورة الغلاف، وبيانات Google SEO';
@@ -4955,11 +5020,14 @@ function urlNewPost() {
   window.history.pushState({}, '', url);
   loadPostEditor(null);
 }
-function loadPostEditor(id) {
+function loadPostEditor(id, pushUrl = true) {
   closeMobileMenu();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-posts');
   if (menu) menu.classList.add('active');
+  if (pushUrl) {
+    pushDashboardPath(id ? ('/dashbarod/news/edit/' + id) : '/dashbarod/news/create');
+  }
 
   document.getElementById('page-title').textContent = id ? 'تعديل الخبر #' + id : 'إضافة خبر جديد';
   document.getElementById('page-subtitle').textContent = 'محرر المقالات والأخبار الاحترافي | صياغة وتنسيق المحتوى';
@@ -5762,21 +5830,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
   fetchCategoriesData();
   initBannerImagePreview();
+  window.addEventListener('popstate', () => {
+    if (!navigateFromCurrentUrl()) {
+      loadSection('overview', false);
+    }
+  });
+
+  if (navigateFromCurrentUrl()) {
+    return;
+  }
+
   var urlParams = new URLSearchParams(window.location.search);
   if (urlParams.has('edit_post')) {
-    setTimeout(() => loadPostEditor(urlParams.get('edit_post')), 200);
+    setTimeout(() => loadPostEditor(urlParams.get('edit_post')), 120);
   } else if (urlParams.has('new_post')) {
-    setTimeout(() => loadPostEditor(null), 200);
+    setTimeout(() => loadPostEditor(null), 120);
   } else if (urlParams.has('edit_short_post')) {
-    setTimeout(() => loadShortPostEditor(urlParams.get('edit_short_post')), 200);
+    setTimeout(() => loadShortPostEditor(urlParams.get('edit_short_post')), 120);
   } else if (urlParams.has('new_short_post')) {
-    setTimeout(() => loadShortPostEditor(null), 200);
-  } else if (urlParams.get('section') === 'shortposts') {
-    loadSection('shortposts');
-  } else if (urlParams.get('section') === 'analytics') {
-    loadSection('analytics');
+    setTimeout(() => loadShortPostEditor(null), 120);
+  } else if (urlParams.get('section') && DASH_SECTION_PATHS[urlParams.get('section')]) {
+    loadSection(urlParams.get('section'), true);
   } else {
-    loadSection('overview');
+    loadSection('overview', true);
   }
 });
 function initBannerImagePreview() {
