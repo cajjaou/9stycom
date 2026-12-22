@@ -2771,6 +2771,7 @@ function renderShortPosts(container, page = 1) {
                 <option value="archived" ${shortPostsState.status === 'archived' ? 'selected' : ''}>مؤرشف</option>
               </select>
               <button class="btn btn-secondary" onclick="applyShortPostsSearch()" title="بحث"><i data-lucide="search"></i></button>
+              <button class="btn" style="background:#ef4444;color:#fff;" onclick="openQuickYouTubeShortModal()"><i data-lucide="youtube"></i> + فيديو Shorts</button>
               <button class="btn" onclick="urlNewShortPost()"><i data-lucide="plus"></i> منشور قصير جديد</button>
             </div>
           </div>
@@ -2819,19 +2820,117 @@ function populateShortPostCategories(selectedId) {
 
 // ---------- Full-page Short Post Editor (Like Article Editor) ----------
 function urlEditShortPost(id) {
-  var url = new URL(window.location.href);
-  url.searchParams.set('edit_short_post', id);
-  url.searchParams.delete('new_short_post');
-  window.history.pushState({}, '', url);
-  loadShortPostEditor(id);
+  loadShortPostEditor(id, true);
 }
 
 function urlNewShortPost() {
-  var url = new URL(window.location.href);
-  url.searchParams.set('new_short_post', '1');
-  url.searchParams.delete('edit_short_post');
-  window.history.pushState({}, '', url);
-  loadShortPostEditor(null);
+  loadShortPostEditor(null, true);
+}
+
+function openQuickYouTubeShortModal() {
+  var existing = document.getElementById('modal-quick-yt-short');
+  if (existing) existing.remove();
+
+  var catOptions = '<option value="">— عام / بدون قسم —</option>' +
+    categoriesList.map(c => `<option value="${c.id}">${escapeHTML(c.name)}</option>`).join('');
+
+  var modal = document.createElement('div');
+  modal.id = 'modal-quick-yt-short';
+  modal.className = 'modal-overlay show';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,29,46,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div class="card" style="width:100%;max-width:520px;max-height:92vh;overflow-y:auto;padding:20px;border-radius:16px;box-shadow:0 20px 50px rgba(0,0,0,0.3);">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+        <h3 style="margin:0;display:flex;align-items:center;gap:8px;font-size:17px;">
+          <i data-lucide="youtube" style="color:#ef4444;"></i> إضافة فيديو YouTube Short سريع
+        </h3>
+        <button type="button" class="act-btn" onclick="document.getElementById('modal-quick-yt-short').remove()" title="إغلاق">×</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 14px;line-height:1.6;">
+        يكفي أن تضع رابط الفيديو ورابط المقال — سيقوم السيرفر تلقائياً بسحب <strong>العنوان والوصف والصورة المصغّرة</strong> من يوتيوب وعرض الفيديو داخل الريلز.
+      </p>
+      <form id="form-quick-yt-short" onsubmit="submitQuickYouTubeShort(event)">
+        <div class="form-group">
+          <label>رابط فيديو YouTube Shorts *</label>
+          <div style="display:flex;gap:8px;">
+            <input type="url" id="qyt-url" name="youtube_url" class="form-control" required style="direction:ltr;flex:1;" placeholder="https://youtube.com/shorts/XXXXXXX">
+            <button type="button" class="btn btn-secondary" onclick="previewQuickYouTubeMeta(this)" style="white-space:nowrap;">جلب البيانات</button>
+          </div>
+        </div>
+        <div id="qyt-preview-box" style="display:none;margin-bottom:14px;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);">
+          <div style="display:flex;gap:10px;align-items:flex-start;">
+            <img id="qyt-prev-thumb" src="" alt="" style="width:92px;height:68px;object-fit:cover;border-radius:8px;flex-shrink:0;">
+            <div style="flex:1;min-width:0;">
+              <div id="qyt-prev-title" style="font-weight:800;font-size:13px;color:var(--text);margin-bottom:4px;"></div>
+              <div id="qyt-prev-desc" style="font-size:11.5px;color:var(--text-muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>رابط المقال الكامل المرتبط (زر «اقرأ المقال الكامل»)</label>
+          <input type="url" id="qyt-target-url" name="target_url" class="form-control" style="direction:ltr;" placeholder="https://9sty.com/...">
+        </div>
+        <div class="form-group">
+          <label>القسم (اختياري)</label>
+          <select name="category_id" class="form-control">${catOptions}</select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-quick-yt-short').remove()">إلغاء</button>
+          <button type="submit" id="qyt-submit-btn" class="btn" style="background:#ef4444;color:#fff;"><i data-lucide="plus"></i> نشر الفيديو الآن</button>
+        </div>
+      </form>
+    </div>`;
+  document.body.appendChild(modal);
+  refreshIcons();
+}
+
+function previewQuickYouTubeMeta(btn) {
+  var url = (document.getElementById('qyt-url').value || '').trim();
+  if (!url) { showToast('ضع رابط الفيديو أولاً', 'error'); return; }
+  var orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الجلب...';
+  fetch('api.php?action=fetch_youtube_meta&url=' + encodeURIComponent(url))
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      if (!d.success) { showToast(d.message || 'تعذر جلب البيانات', 'error'); return; }
+      var box = document.getElementById('qyt-preview-box');
+      if (box) box.style.display = 'block';
+      document.getElementById('qyt-prev-thumb').src = d.thumbnail_url || '';
+      document.getElementById('qyt-prev-title').textContent = d.title || '—';
+      document.getElementById('qyt-prev-desc').textContent = d.description || '—';
+      showToast('تم جلب بيانات الفيديو بنجاح!', 'success');
+    })
+    .catch(() => { btn.disabled = false; btn.innerHTML = orig; showToast('خطأ في الاتصال', 'error'); });
+}
+
+function submitQuickYouTubeShort(e) {
+  e.preventDefault();
+  var form = document.getElementById('form-quick-yt-short');
+  var btn = document.getElementById('qyt-submit-btn');
+  var fd = new FormData(form);
+  fd.append('status', 'published');
+  btn.disabled = true;
+  btn.textContent = 'جارٍ النشر وجلب البيانات...';
+  fetch('api.php?action=save_short_post', { method: 'POST', body: fd })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="plus"></i> نشر الفيديو الآن';
+      refreshIcons();
+      if (!d.success) { showToast(d.message || 'تعذر الحفظ', 'error'); return; }
+      showToast('تم نشر فيديو YouTube Short بنجاح!', 'success');
+      var m = document.getElementById('modal-quick-yt-short');
+      if (m) m.remove();
+      renderShortPosts(document.getElementById('main-content'), 1);
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="plus"></i> نشر الفيديو الآن';
+      showToast('خطأ في الاتصال', 'error');
+    });
 }
 
 function loadShortPostEditor(id, pushUrl = true) {

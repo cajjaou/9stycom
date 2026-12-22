@@ -393,6 +393,74 @@ function handle_image_from_url($url): ?string
 }
 
 // Helper: Unique post slug generator
+/**
+ * Extract title, description, and thumbnail URL from a YouTube / Shorts video ID.
+ */
+function fetch_youtube_short_metadata(string $videoId): array
+{
+    $title = '';
+    $description = '';
+    $thumbUrl = "https://i.ytimg.com/vi/{$videoId}/hqdefault.jpg";
+
+    // 1) Try oEmbed for clean title & thumbnail
+    $oembedUrl = 'https://www.youtube.com/oembed?url=' . urlencode("https://www.youtube.com/watch?v={$videoId}") . '&format=json';
+    $ch = curl_init($oembedUrl);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 8,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; 9styBot/1.0)',
+        CURLOPT_SSL_VERIFYPEER => true,
+    ]);
+    $oeRaw = curl_exec($ch);
+    $oeCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($oeCode === 200 && is_string($oeRaw)) {
+        $oe = json_decode($oeRaw, true);
+        if (is_array($oe)) {
+            $title = trim((string) ($oe['title'] ?? ''));
+            if (!empty($oe['thumbnail_url'])) {
+                $thumbUrl = (string) $oe['thumbnail_url'];
+            }
+        }
+    }
+
+    // 2) Fetch watch page to grab full description (shortDescription or meta description)
+    $watchUrl = "https://www.youtube.com/watch?v={$videoId}";
+    $ch2 = curl_init($watchUrl);
+    curl_setopt_array($ch2, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 10,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_HTTPHEADER => ['Accept-Language: ar,en;q=0.9'],
+        CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36',
+        CURLOPT_SSL_VERIFYPEER => true,
+    ]);
+    $html = curl_exec($ch2);
+    curl_close($ch2);
+
+    if (is_string($html) && $html !== '') {
+        if ($title === '' && preg_match('/<meta\s+property=["\']og:title["\']\s+content=["\']([^"\']+)["\']/i', $html, $m)) {
+            $title = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+        if (preg_match('/"shortDescription":"((?:[^"\\\\]|\\\\.)*)"/', $html, $m)) {
+            $decoded = json_decode('"' . $m[1] . '"');
+            if (is_string($decoded)) {
+                $description = trim($decoded);
+            }
+        }
+        if ($description === '' && preg_match('/<meta\s+name=["\']description["\']\s+content=["\']([^"\']+)["\']/i', $html, $m)) {
+            $description = html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        }
+    }
+
+    return [
+        'title' => trim($title),
+        'description' => trim($description),
+        'thumbnail_url' => $thumbUrl,
+    ];
+}
+
 function generate_post_slug($title, $pdo, $postId = null)
 {
     $slug = preg_replace('/[^\p{L}\p{N}]+/u', '-', $title);
@@ -2977,20 +3045,54 @@ try {
             echo json_encode(['success' => true, 'slug' => $code]);
             break;
 
+        case 'fetch_youtube_meta':
+            $ytUrl = trim((string) ($_GET['url'] ?? $_POST['url'] ?? ''));
+            if (!preg_match('/(?:youtube\.com\/(?:shorts\/|embed\/|watch\?.*?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i', $ytUrl, $ym)) {
+                echo json_encode(['success' => false, 'message' => 'رابط YouTube غير صالح.']);
+                break;
+            }
+            $vid = $ym[1];
+            $meta = fetch_youtube_short_metadata($vid);
+            echo json_encode([
+                'success' => true,
+                'video_id' => $vid,
+                'title' => $meta['title'],
+                'description' => $meta['description'],
+                'thumbnail_url' => $meta['thumbnail_url'],
+            ]);
+            break;
+
         case 'save_short_post':
             $id = !empty($_POST['id']) ? (int) $_POST['id'] : null;
             $title = trim($_POST['title'] ?? '');
             $description = trim($_POST['content'] ?? ($_POST['description'] ?? ''));
             $excerpt = trim($_POST['excerpt'] ?? '');
+            $youtubeUrlInput = trim($_POST['youtube_url'] ?? '');
             $category_id = !empty($_POST['category_id']) ? (int) $_POST['category_id'] : null;
             $status = $_POST['status'] ?? 'published';
             if (!in_array($status, ['published', 'draft', 'archived'])) {
                 $status = 'published';
             }
 
-            // Description / Content is required (title is optional)
+            // Auto-fetch title, description & thumbnail when a YouTube URL is provided
+            if ($youtubeUrlInput !== '' && preg_match('/(?:youtube\.com\/(?:shorts\/|embed\/|watch\?.*?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i', $youtubeUrlInput, $ym)) {
+                $ytMeta = fetch_youtube_short_metadata($ym[1]);
+                if (empty($title) && !empty($ytMeta['title'])) {
+                    $title = $ytMeta['title'];
+                }
+                if (empty($description) && !empty($ytMeta['description'])) {
+                    $description = $ytMeta['description'];
+                } elseif (empty($description) && !empty($title)) {
+                    $description = $title;
+                }
+                if (empty($_POST['image_url']) && empty($_FILES['image']['name']) && !empty($ytMeta['thumbnail_url'])) {
+                    $_POST['image_url'] = $ytMeta['thumbnail_url'];
+                }
+            }
+
+            // Description / Content is required unless YouTube URL auto-filled it
             if (empty($description)) {
-                echo json_encode(['success' => false, 'message' => 'محتوى أو وصف المنشور حقل إجباري.']);
+                echo json_encode(['success' => false, 'message' => 'محتوى أو وصف المنشور حقل إجباري (أو أضف رابط فيديو YouTube).']);
                 exit;
             }
 
