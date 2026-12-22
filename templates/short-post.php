@@ -74,30 +74,57 @@ $initialItems = [[
     'created_ago'    => time_ago($article['created_at']),
 ]];
 
-// Preload next 4 short posts for instant zero-lag vertical scrolling
+// Preload next 4 items (same category first across ALL published posts/articles, then latest news)
+$initialCatId = (int) ($article['category_id'] ?? 0);
 $nextStmt = $pdo->prepare("
     SELECT p.id, p.slug, p.short_code, p.title, p.excerpt, p.content, p.image,
-           p.category_id, p.views, p.created_at, c.name AS category_name,
+           p.category_id, p.post_type, p.views, p.created_at, c.name AS category_name,
            (SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND (nc.status != 'hidden' OR nc.status IS NULL)) AS comments_count
     FROM news_posts p
     LEFT JOIN news_categories c ON c.id = p.category_id
     WHERE p.status = 'published' AND p.deleted_at IS NULL
-      AND p.post_type = 'post'
       AND p.id != ?
-    ORDER BY p.id DESC
+    ORDER BY (CASE WHEN p.category_id = ? THEN 1 ELSE 0 END) DESC, p.id DESC
     LIMIT 4
 ");
-$nextStmt->execute([(int) $article['id']]);
+$nextStmt->execute([(int) $article['id'], $initialCatId]);
+$siChars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+$makeSi = function () use ($siChars): string {
+    $out = '';
+    for ($i = 0; $i < 7; $i++) {
+        $out .= $siChars[random_int(0, 61)];
+    }
+    return $out;
+};
+
+$initShortCode = (string) ($article['short_code'] ?? '');
+$initBaseShort = $initShortCode !== '' ? ($siteUrl . '/s/' . $initShortCode) : ($siteUrl . '/' . $article['slug']);
+$initSi = $makeSi();
+$initialItems[0]['base_short_url'] = $initBaseShort;
+$initialItems[0]['si_code'] = $initSi;
+$initialItems[0]['short_url'] = $initBaseShort . (str_contains($initBaseShort, '?') ? '&' : '?') . 'si=' . $initSi;
+$initialItems[0]['post_type'] = (($article['post_type'] ?? 'article') === 'post') ? 'post' : 'article';
+$initialItems[0]['cta_label'] = 'اقرأ المقال الكامل ←';
+
 foreach ($nextStmt->fetchAll() as $r) {
     $ex = trim((string) ($r['excerpt'] ?? ''));
     if ($ex === '') {
         $ex = mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string) ($r['content'] ?? ''))) ?? ''), 0, 140, 'UTF-8');
     }
+    $sc = (string) ($r['short_code'] ?? '');
+    $baseShort = $sc !== '' ? ($siteUrl . '/s/' . $sc) : ($siteUrl . '/' . $r['slug']);
+    $siCode = $makeSi();
+    $isShortRow = (($r['post_type'] ?? 'article') === 'post');
+    $targetUrl = $isShortRow ? reel_find_target_article($pdo, $r, $siteUrl) : ('/' . $r['slug']);
+
     $initialItems[] = [
         'id'             => (int) $r['id'],
         'slug'           => (string) $r['slug'],
-        'short_code'     => (string) ($r['short_code'] ?? ''),
-        'short_url'      => !empty($r['short_code']) ? ($siteUrl . '/s/' . $r['short_code']) : ($siteUrl . '/' . $r['slug']),
+        'short_code'     => $sc,
+        'base_short_url' => $baseShort,
+        'si_code'        => $siCode,
+        'short_url'      => $baseShort . (str_contains($baseShort, '?') ? '&' : '?') . 'si=' . $siCode,
+        'post_type'      => $isShortRow ? 'post' : 'article',
         'title'          => (string) $r['title'],
         'excerpt'        => $ex,
         'image'          => post_thumb($r['image'] ?? ''),
@@ -105,7 +132,8 @@ foreach ($nextStmt->fetchAll() as $r) {
         'category_name'  => (string) ($r['category_name'] ?? 'أخبار المغرب'),
         'category_color' => category_color((int) ($r['category_id'] ?? 0)),
         'comments_count' => (int) ($r['comments_count'] ?? 0),
-        'article_url'    => reel_find_target_article($pdo, $r, $siteUrl),
+        'article_url'    => $targetUrl,
+        'cta_label'      => 'اقرأ المقال الكامل ←',
         'created_ago'    => time_ago($r['created_at']),
     ];
 }
@@ -739,15 +767,78 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     });
   }
 
+  function getInterestCatsParam() {
+    try {
+      var map = JSON.parse(localStorage.getItem('9sty_reels_interests') || '{}') || {};
+      var entries = Object.keys(map).filter(function (k) { return Number(k) > 0; });
+      entries.sort(function (a, b) { return (map[b] || 0) - (map[a] || 0); });
+      return entries.slice(0, 5).join(',');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function recordCategoryInterest(catId) {
+    if (!catId || Number(catId) <= 0) return;
+    try {
+      var map = JSON.parse(localStorage.getItem('9sty_reels_interests') || '{}') || {};
+      map[String(catId)] = (Number(map[String(catId)]) || 0) + 1;
+      localStorage.setItem('9sty_reels_interests', JSON.stringify(map));
+    } catch (e) {}
+  }
+
+  function resolveShareData(item) {
+    var shortCode = item.short_code || '';
+    var baseUrl = item.base_short_url || (window.location.origin + '/' + item.slug);
+    var siCode = item.si_code || '';
+    if (shortCode) {
+      try {
+        var key = '9sty_si_' + shortCode;
+        var saved = localStorage.getItem(key);
+        if (saved && /^[A-Za-z0-9]{5,16}$/.test(saved)) {
+          siCode = saved;
+        } else if (siCode) {
+          localStorage.setItem(key, siCode);
+        }
+      } catch (e) {}
+    }
+    var fullUrl = baseUrl;
+    if (siCode) {
+      fullUrl += (fullUrl.indexOf('?') !== -1 ? '&' : '?') + 'si=' + encodeURIComponent(siCode);
+    }
+    return { shortCode: shortCode, siCode: siCode, url: fullUrl };
+  }
+
+  function trackReelShare(item, shareInfo, platform) {
+    var payload = JSON.stringify({
+      post_id: item.id,
+      short_code: shareInfo.shortCode,
+      si_code: shareInfo.siCode,
+      platform: platform || 'share'
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/share-api.php', new Blob([payload], { type: 'application/json' }));
+    } else if (window.fetch) {
+      fetch('/share-api.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: payload,
+        keepalive: true
+      }).catch(function () {});
+    }
+  }
+
   function createSlide(item) {
     if (loadedIds.indexOf(item.id) !== -1) return null;
     loadedIds.push(item.id);
+    var shareInfo = resolveShareData(item);
 
     var sec = document.createElement('section');
     sec.className = 'reel-slide';
     sec.setAttribute('data-post-id', String(item.id));
+    sec.setAttribute('data-category-id', String(item.category_id || 0));
     sec.setAttribute('data-slug', item.slug);
-    sec.setAttribute('data-short-url', item.short_url);
+    sec.setAttribute('data-short-url', shareInfo.url);
     sec.setAttribute('data-title', item.title);
     sec.setAttribute('data-comments-count', String(item.comments_count || 0));
 
@@ -775,7 +866,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         '</div>' +
         '<h2 class="reel-title">' + esc(item.title) + '</h2>' +
         (item.excerpt ? '<p class="reel-excerpt">' + esc(item.excerpt) + '</p>' : '') +
-        '<a class="reel-cta-btn" href="' + esc(item.article_url || '/') + '">اقرأ المقال الكامل ←</a>' +
+        '<a class="reel-cta-btn" href="' + esc(item.article_url || '/') + '">' + esc(item.cta_label || 'اقرأ المقال الكامل ←') + '</a>' +
         '<div class="reel-swipe-hint">⌃</div>' +
       '</div>';
 
@@ -784,37 +875,38 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       openCommentsSheet(item.id, Number(sec.getAttribute('data-comments-count') || 0));
     });
     sec.querySelector('[data-action="share"]').addEventListener('click', function () {
-      var shareUrl = item.short_url || (window.location.origin + '/' + item.slug);
+      trackReelShare(item, shareInfo, 'share');
       if (navigator.share) {
-        navigator.share({ title: item.title, url: shareUrl }).catch(function () {});
+        navigator.share({ title: item.title, url: shareInfo.url }).catch(function () {});
       } else {
-        window.open('https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(shareUrl), '_blank', 'noopener');
+        window.open('https://www.facebook.com/sharer/sharer.php?u=' + encodeURIComponent(shareInfo.url), '_blank', 'noopener');
       }
     });
     sec.querySelector('[data-action="copy"]').addEventListener('click', function () {
-      var shareUrl = item.short_url || (window.location.origin + '/' + item.slug);
+      trackReelShare(item, shareInfo, 'copy');
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(shareUrl).then(function () { showToast('تم نسخ الرابط المختصر!'); });
+        navigator.clipboard.writeText(shareInfo.url).then(function () { showToast('تم نسخ الرابط مع كود التتبع!'); });
       } else {
         var inp = document.createElement('input');
-        inp.value = shareUrl;
+        inp.value = shareInfo.url;
         document.body.appendChild(inp);
         inp.select();
         document.execCommand('copy');
         document.body.removeChild(inp);
-        showToast('تم نسخ الرابط المختصر!');
+        showToast('تم نسخ الرابط مع كود التتبع!');
       }
     });
 
     return sec;
   }
 
-  // Observe active slide for URL sync, visit tracking & infinite scroll prefetch
+  // Observe active slide for URL sync, interest tracking, visit tracking & infinite scroll prefetch
   var slideObserver = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
       if (!entry.isIntersecting || entry.intersectionRatio < 0.6) return;
       var slide = entry.target;
       var postId = Number(slide.getAttribute('data-post-id'));
+      var catId = Number(slide.getAttribute('data-category-id') || 0);
       var slug = slide.getAttribute('data-slug');
       var title = slide.getAttribute('data-title');
 
@@ -825,12 +917,13 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
 
       if (postId && !trackedIds[postId]) {
         trackedIds[postId] = true;
+        recordCategoryInterest(catId);
         if (postId !== Number(initialItems[0].id)) {
           fetch('/shorts-api.php?action=track&id=' + postId).catch(function () {});
         }
       }
 
-      // Prefetch more reels when 2 slides from bottom
+      // Prefetch more news/shorts when 2 slides from bottom
       var allSlides = feed.querySelectorAll('.reel-slide');
       var idx = Array.prototype.indexOf.call(allSlides, slide);
       if (hasMore && !isLoadingMore && idx >= allSlides.length - 2) {
@@ -853,7 +946,9 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
 
   function loadMoreReels() {
     isLoadingMore = true;
-    fetch('/shorts-api.php?action=list&limit=5&exclude=' + encodeURIComponent(loadedIds.join(',')))
+    var interests = getInterestCatsParam();
+    var url = '/shorts-api.php?action=list&limit=6&exclude=' + encodeURIComponent(loadedIds.join(',')) + (interests ? '&interests=' + encodeURIComponent(interests) : '');
+    fetch(url)
       .then(function (r) { return r.json(); })
       .then(function (d) {
         isLoadingMore = false;
@@ -868,6 +963,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   }
 
   // Initial render
+  recordCategoryInterest(initialItems[0].category_id);
   appendItems(initialItems);
   trackedIds[initialItems[0].id] = true;
 
