@@ -34,7 +34,7 @@ if ($slug === '') {
 
 // --- 1) Slug dyal POST? ---
 $stmt = $pdo->prepare("
-    SELECT p.id, p.slug, p.title, p.excerpt, p.content, p.image,
+    SELECT p.id, p.slug, p.title, p.excerpt, p.content, p.image, p.metas,
            p.short_code, p.category_id, p.views, p.created_at, p.post_type, c.name AS category_name,
            c.slug AS category_slug
     FROM news_posts p

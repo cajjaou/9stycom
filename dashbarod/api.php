@@ -3060,6 +3060,8 @@ try {
             }
 
             $metaKeywords = trim($_POST['meta_keywords'] ?? '');
+            $youtubeUrl = trim($_POST['youtube_url'] ?? '');
+            $targetUrl = trim($_POST['target_url'] ?? '');
 
             $ogImage = $image ? IMAGE_BASE_URL . $image : FALLBACK_IMAGE;
 
@@ -3068,6 +3070,8 @@ try {
                 'meta_title'       => $metaTitle,
                 'meta_description' => $metaDesc,
                 'keywords'         => $metaKeywords,
+                'youtube_url'      => $youtubeUrl,
+                'target_url'       => $targetUrl,
                 'canonical'        => $siteUrl . '/' . $slug,
                 'og_title'         => $metaTitle,
                 'og_description'   => $metaDesc,

@@ -2990,6 +2990,28 @@ function loadShortPostEditor(id) {
           </div>
         </div>
 
+        <!-- YouTube Shorts & Article Link Card -->
+        <div class="card meta-card">
+          <div class="card-header-clean">
+            <div class="card-title-wrap">
+              <i data-lucide="youtube" style="color:#ef4444;"></i>
+              <h3>فيديو YouTube Shorts ورابط المقال (اختياري)</h3>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="form-group">
+              <label class="editor-label" style="font-size:12px;">رابط فيديو YouTube أو Shorts</label>
+              <input type="url" name="youtube_url" id="sp-youtube-url" form="form-shortpost-full" class="form-control" style="font-size:12.5px; direction:ltr;" placeholder="https://youtube.com/shorts/XXXXXXX">
+              <small style="font-size:11px; color:var(--text-muted); display:block; margin-top:4px;">إذا أضفت رابط يوتيوب سيظهر الفيديو مباشرة داخل شاشة الريلز (Reels).</small>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label class="editor-label" style="font-size:12px;">رابط المقال الكامل المرتبط (زر «اقرأ المقال الكامل»)</label>
+              <input type="url" name="target_url" id="sp-target-url" form="form-shortpost-full" class="form-control" style="font-size:12.5px; direction:ltr;" placeholder="https://9sty.com/...">
+              <small style="font-size:11px; color:var(--text-muted); display:block; margin-top:4px;">اتركه فارغاً ليتم اختيار أحدث مقال مرتبط من نفس القسم تلقائياً.</small>
+            </div>
+          </div>
+        </div>
+
         <!-- Google SEO Metas Card -->
         <div class="card meta-card">
           <div class="card-header-clean">
@@ -3066,6 +3088,12 @@ function loadShortPostEditor(id) {
         document.getElementById('sp-meta-title').value = metas.meta_title || '';
         document.getElementById('sp-meta-desc').value = metas.meta_description || '';
         document.getElementById('sp-meta-keywords').value = metas.keywords || '';
+        if (document.getElementById('sp-youtube-url')) {
+          document.getElementById('sp-youtube-url').value = metas.youtube_url || '';
+        }
+        if (document.getElementById('sp-target-url')) {
+          document.getElementById('sp-target-url').value = metas.target_url || '';
+        }
 
         if (p.image) {
           var src = p.image.startsWith('http') ? p.image : 'https://cdn.9sty.com/uploads/' + p.image;

@@ -1,12 +1,16 @@
 <?php
 /**
- * templates/short-post.php — Full-screen Reels-style vertical Short Posts viewer for 9sty.com.
- * Uses deep navy (#1c3452) + vibrant yellow/amber (#f1d025) matching the site & dashboard design.
+ * templates/short-post.php — Infinite Reels Viewer for Short Posts, Articles & YouTube Shorts.
+ * Features:
+ *  - Bright, uncropped image framing (ambient blurred backdrop + sharp centered media)
+ *  - True infinite looping scroll prioritized by topic keywords + cookies + random shuffle
+ *  - Full-screen sponsored banner slide every 3 scrolled items (with Skip button & placement tracking)
+ *  - YouTube Shorts playback when metas.youtube_url is configured
+ *  - Slide-up Comments Bottom Sheet + full `si` share/copy tracking
  */
 
 require_once __DIR__ . '/../seo-helper.php';
 
-// +1 view for the initial short post (humans only)
 if (!function_exists('bot_guard_is_human') || bot_guard_is_human()) {
     try {
         $pdo->prepare("UPDATE news_posts SET views = views + 1 WHERE id = ?")->execute([$article['id']]);
@@ -16,9 +20,24 @@ if (!function_exists('bot_guard_is_human') || bot_guard_is_human()) {
 
 $siteUrl = rtrim((string) (get_setting('site_url', 'https://9sty.com') ?: 'https://9sty.com'), '/');
 
-// Resolve best linked full article for CTA button
-function reel_find_target_article(PDO $pdo, array $post, string $siteUrl): string
+function reel_tpl_youtube_id(string $url): string
 {
+    if (preg_match('/(?:youtube\.com\/(?:shorts\/|embed\/|watch\?.*?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i', trim($url), $m)) {
+        return $m[1];
+    }
+    return '';
+}
+
+function reel_tpl_target_article(PDO $pdo, array $post, array $metas, string $siteUrl): string
+{
+    $explicit = trim((string) ($metas['target_url'] ?? ''));
+    if ($explicit !== '' && preg_match('#^(https?://|/)#i', $explicit)) {
+        return $explicit;
+    }
+    $isShort = (($post['post_type'] ?? 'article') === 'post');
+    if (!$isShort && !empty($post['slug'])) {
+        return '/' . $post['slug'];
+    }
     $content = (string) ($post['content'] ?? '');
     if (preg_match('/href=["\']((?:https?:\/\/(?:www\.)?9sty\.com)?\/[^"\'\s#]+)["\']/i', $content, $m)) {
         $href = $m[1];
@@ -48,46 +67,6 @@ function reel_find_target_article(PDO $pdo, array $post, string $siteUrl): strin
     return $slug ? ('/' . $slug) : '/';
 }
 
-// Fetch comments count for initial short post
-$cntStmt = $pdo->prepare("SELECT COUNT(*) FROM news_comments WHERE post_id = ? AND (status != 'hidden' OR status IS NULL)");
-$cntStmt->execute([(int) $article['id']]);
-$initialCommentsCount = (int) $cntStmt->fetchColumn();
-
-$initialExcerpt = trim((string) ($article['excerpt'] ?? ''));
-if ($initialExcerpt === '') {
-    $initialExcerpt = mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string) ($article['content'] ?? ''))) ?? ''), 0, 140, 'UTF-8');
-}
-
-$initialItems = [[
-    'id'             => (int) $article['id'],
-    'slug'           => (string) $article['slug'],
-    'short_code'     => (string) ($article['short_code'] ?? ''),
-    'short_url'      => !empty($article['short_code']) ? ($siteUrl . '/s/' . $article['short_code']) : ($siteUrl . '/' . $article['slug']),
-    'title'          => (string) $article['title'],
-    'excerpt'        => $initialExcerpt,
-    'image'          => post_thumb($article['image'] ?? ''),
-    'category_id'    => (int) ($article['category_id'] ?? 0),
-    'category_name'  => (string) ($article['category_name'] ?? 'أخبار المغرب'),
-    'category_color' => category_color((int) ($article['category_id'] ?? 0)),
-    'comments_count' => $initialCommentsCount,
-    'article_url'    => reel_find_target_article($pdo, $article, $siteUrl),
-    'created_ago'    => time_ago($article['created_at']),
-]];
-
-// Preload next 4 items (same category first across ALL published posts/articles, then latest news)
-$initialCatId = (int) ($article['category_id'] ?? 0);
-$nextStmt = $pdo->prepare("
-    SELECT p.id, p.slug, p.short_code, p.title, p.excerpt, p.content, p.image,
-           p.category_id, p.post_type, p.views, p.created_at, c.name AS category_name,
-           (SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND (nc.status != 'hidden' OR nc.status IS NULL)) AS comments_count
-    FROM news_posts p
-    LEFT JOIN news_categories c ON c.id = p.category_id
-    WHERE p.status = 'published' AND p.deleted_at IS NULL
-      AND p.id != ?
-    ORDER BY (CASE WHEN p.category_id = ? THEN 1 ELSE 0 END) DESC, p.id DESC
-    LIMIT 4
-");
-$nextStmt->execute([(int) $article['id'], $initialCatId]);
 $siChars = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 $makeSi = function () use ($siChars): string {
     $out = '';
@@ -97,16 +76,63 @@ $makeSi = function () use ($siChars): string {
     return $out;
 };
 
+// Initial post item
+$cntStmt = $pdo->prepare("SELECT COUNT(*) FROM news_comments WHERE post_id = ? AND (status != 'hidden' OR status IS NULL)");
+$cntStmt->execute([(int) $article['id']]);
+$initialCommentsCount = (int) $cntStmt->fetchColumn();
+
+$initMetas = json_decode((string) ($article['metas'] ?? '{}'), true);
+if (!is_array($initMetas)) {
+    $initMetas = [];
+}
+$initExcerpt = trim((string) ($article['excerpt'] ?? ''));
+if ($initExcerpt === '') {
+    $initExcerpt = mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string) ($article['content'] ?? ''))) ?? ''), 0, 140, 'UTF-8');
+}
 $initShortCode = (string) ($article['short_code'] ?? '');
 $initBaseShort = $initShortCode !== '' ? ($siteUrl . '/s/' . $initShortCode) : ($siteUrl . '/' . $article['slug']);
 $initSi = $makeSi();
-$initialItems[0]['base_short_url'] = $initBaseShort;
-$initialItems[0]['si_code'] = $initSi;
-$initialItems[0]['short_url'] = $initBaseShort . (str_contains($initBaseShort, '?') ? '&' : '?') . 'si=' . $initSi;
-$initialItems[0]['post_type'] = (($article['post_type'] ?? 'article') === 'post') ? 'post' : 'article';
-$initialItems[0]['cta_label'] = 'اقرأ المقال الكامل ←';
 
+$initialItems = [[
+    'id'             => (int) $article['id'],
+    'slug'           => (string) $article['slug'],
+    'short_code'     => $initShortCode,
+    'base_short_url' => $initBaseShort,
+    'si_code'        => $initSi,
+    'short_url'      => $initBaseShort . (str_contains($initBaseShort, '?') ? '&' : '?') . 'si=' . $initSi,
+    'post_type'      => (($article['post_type'] ?? 'article') === 'post') ? 'post' : 'article',
+    'title'          => (string) $article['title'],
+    'excerpt'        => $initExcerpt,
+    'image'          => post_thumb($article['image'] ?? ''),
+    'youtube_id'     => reel_tpl_youtube_id((string) ($initMetas['youtube_url'] ?? '')),
+    'category_id'    => (int) ($article['category_id'] ?? 0),
+    'category_name'  => (string) ($article['category_name'] ?? 'أخبار المغرب'),
+    'category_color' => category_color((int) ($article['category_id'] ?? 0)),
+    'comments_count' => $initialCommentsCount,
+    'article_url'    => reel_tpl_target_article($pdo, $article, $initMetas, $siteUrl),
+    'cta_label'      => 'اقرأ المقال الكامل ←',
+    'created_ago'    => time_ago($article['created_at']),
+]];
+
+// Preload 5 related/shuffled items immediately (same category + cookie interests + random!)
+$initialCatId = (int) ($article['category_id'] ?? 0);
+$nextStmt = $pdo->prepare("
+    SELECT p.id, p.slug, p.short_code, p.title, p.excerpt, p.content, p.metas, p.image,
+           p.category_id, p.post_type, p.views, p.created_at, c.name AS category_name,
+           (SELECT COUNT(*) FROM news_comments nc WHERE nc.post_id = p.id AND (nc.status != 'hidden' OR nc.status IS NULL)) AS comments_count
+    FROM news_posts p
+    LEFT JOIN news_categories c ON c.id = p.category_id
+    WHERE p.status = 'published' AND p.deleted_at IS NULL
+      AND p.id != ?
+    ORDER BY (CASE WHEN p.category_id = ? THEN 1 ELSE 0 END) DESC, RAND()
+    LIMIT 5
+");
+$nextStmt->execute([(int) $article['id'], $initialCatId]);
 foreach ($nextStmt->fetchAll() as $r) {
+    $mArr = json_decode((string) ($r['metas'] ?? '{}'), true);
+    if (!is_array($mArr)) {
+        $mArr = [];
+    }
     $ex = trim((string) ($r['excerpt'] ?? ''));
     if ($ex === '') {
         $ex = mb_substr(trim(preg_replace('/\s+/u', ' ', strip_tags((string) ($r['content'] ?? ''))) ?? ''), 0, 140, 'UTF-8');
@@ -115,8 +141,6 @@ foreach ($nextStmt->fetchAll() as $r) {
     $baseShort = $sc !== '' ? ($siteUrl . '/s/' . $sc) : ($siteUrl . '/' . $r['slug']);
     $siCode = $makeSi();
     $isShortRow = (($r['post_type'] ?? 'article') === 'post');
-    $targetUrl = $isShortRow ? reel_find_target_article($pdo, $r, $siteUrl) : ('/' . $r['slug']);
-
     $initialItems[] = [
         'id'             => (int) $r['id'],
         'slug'           => (string) $r['slug'],
@@ -128,11 +152,12 @@ foreach ($nextStmt->fetchAll() as $r) {
         'title'          => (string) $r['title'],
         'excerpt'        => $ex,
         'image'          => post_thumb($r['image'] ?? ''),
+        'youtube_id'     => reel_tpl_youtube_id((string) ($mArr['youtube_url'] ?? '')),
         'category_id'    => (int) ($r['category_id'] ?? 0),
         'category_name'  => (string) ($r['category_name'] ?? 'أخبار المغرب'),
         'category_color' => category_color((int) ($r['category_id'] ?? 0)),
         'comments_count' => (int) ($r['comments_count'] ?? 0),
-        'article_url'    => $targetUrl,
+        'article_url'    => reel_tpl_target_article($pdo, $r, $mArr, $siteUrl),
         'cta_label'      => 'اقرأ المقال الكامل ←',
         'created_ago'    => time_ago($r['created_at']),
     ];
@@ -161,7 +186,6 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     --navy-dark: #0f1d2e;
     --yellow: #f1d025;
     --yellow-grad: linear-gradient(135deg, #f7e46a 0%, #f1d025 55%, #d4b01e 100%);
-    --bg: #f0f7fa;
     --surface: #ffffff;
     --surface-2: #f6fafd;
     --border: #dcebf2;
@@ -182,7 +206,6 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   a { color: inherit; text-decoration: none; }
   button { font-family: inherit; }
 
-  /* Centered mobile-reel frame on desktop, full viewport on phones */
   .reels-stage {
     position: relative;
     width: 100%;
@@ -197,7 +220,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     width: 100%;
     max-width: 440px;
     height: 100dvh;
-    background: #0b1623;
+    background: #13253a;
     overflow: hidden;
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
   }
@@ -210,60 +233,44 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     }
   }
 
-  /* Fixed Top Bar inside Reels frame */
+  /* Top Bar */
   .reels-topbar {
     position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    top: 0; left: 0; right: 0;
     z-index: 25;
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 14px;
+    padding: calc(12px + env(safe-area-inset-top, 0px)) 14px 12px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    background: linear-gradient(180deg, rgba(15, 29, 46, 0.72) 0%, transparent 100%);
+    background: linear-gradient(180deg, rgba(15, 29, 46, 0.58) 0%, transparent 100%);
     pointer-events: none;
   }
   .reels-topbar > * { pointer-events: auto; }
   .reels-back {
-    width: 38px;
-    height: 38px;
+    width: 38px; height: 38px;
     border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.3);
     background: rgba(28, 52, 82, 0.65);
     backdrop-filter: blur(8px);
     color: #fff;
-    display: grid;
-    place-items: center;
+    display: grid; place-items: center;
     cursor: pointer;
-    transition: transform .15s ease, background .15s ease;
   }
-  .reels-back:hover { background: var(--navy); transform: scale(1.05); }
   .reels-brand-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    background: rgba(255, 255, 255, 0.92);
+    display: inline-flex; align-items: center; gap: 7px;
+    background: rgba(255, 255, 255, 0.94);
     color: var(--navy);
-    padding: 5px 12px;
+    padding: 5px 13px;
     border-radius: 999px;
-    font-size: 12.5px;
-    font-weight: 800;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+    font-size: 12.5px; font-weight: 800;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
   }
-  .reels-brand-pill .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--yellow);
-    box-shadow: 0 0 0 2px var(--navy);
-  }
+  .reels-brand-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 0 2px var(--navy); }
   .reels-brand-pill .sep { opacity: 0.35; }
 
-  /* Vertical snap-scroll feed */
+  /* Snap-Scroll Vertical Feed */
   .reels-feed {
-    width: 100%;
-    height: 100%;
+    width: 100%; height: 100%;
     overflow-y: scroll;
     scroll-snap-type: y mandatory;
     scroll-behavior: smooth;
@@ -271,448 +278,217 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   }
   .reels-feed::-webkit-scrollbar { display: none; }
 
-  /* Single Reel Slide */
   .reel-slide {
     position: relative;
-    width: 100%;
-    height: 100%;
+    width: 100%; height: 100%;
     scroll-snap-align: start;
     scroll-snap-stop: always;
     overflow: hidden;
-    background: #0b1623;
-  }
-  .reel-bg {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-    user-select: none;
-  }
-  .reel-gradient {
-    position: absolute;
-    inset: 0;
-    background:
-      linear-gradient(180deg, rgba(15, 29, 46, 0.42) 0%, transparent 24%, transparent 45%, rgba(15, 29, 46, 0.88) 76%, rgba(15, 29, 46, 0.98) 100%);
-    pointer-events: none;
+    background: #14273d;
   }
 
-  /* Left-side vertical action rail (ergonomic for RTL Arabic thumb) */
+  /* Smart Bright Media Framing: ambient blurred background + crisp uncropped foreground photo */
+  .reel-bg-blur {
+    position: absolute;
+    inset: -12px;
+    width: calc(100% + 24px);
+    height: calc(100% + 24px);
+    object-fit: cover;
+    filter: blur(22px) brightness(0.72) saturate(1.1);
+    pointer-events: none;
+  }
+  .reel-media-wrap {
+    position: absolute;
+    top: 56px;
+    left: 0;
+    right: 0;
+    bottom: 205px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px 12px;
+    z-index: 2;
+  }
+  .reel-media-img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .reel-yt-frame {
+    width: 100%;
+    height: 100%;
+    max-height: 560px;
+    border: none;
+    border-radius: 16px;
+    background: #000;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Lighter, shorter bottom gradient so photos stay vibrant */
+  .reel-gradient {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    height: 46%;
+    background: linear-gradient(180deg, transparent 0%, rgba(15, 29, 46, 0.72) 48%, rgba(15, 29, 46, 0.96) 100%);
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  /* Action Rail (left edge for RTL thumb ergonomics) */
   .reel-actions {
     position: absolute;
-    left: 14px;
-    bottom: calc(156px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    bottom: calc(158px + env(safe-area-inset-bottom, 0px));
     z-index: 15;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
   }
   .reel-action-btn {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    background: none;
-    border: none;
-    color: #fff;
-    cursor: pointer;
-    padding: 0;
-    font-size: 11px;
-    font-weight: 700;
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    background: none; border: none; color: #fff; cursor: pointer; padding: 0;
+    font-size: 11px; font-weight: 700;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.65);
   }
   .reel-action-circle {
     position: relative;
-    width: 48px;
-    height: 48px;
+    width: 46px; height: 46px;
     border-radius: 50%;
-    background: rgba(28, 52, 82, 0.62);
-    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    background: rgba(28, 52, 82, 0.75);
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
     backdrop-filter: blur(8px);
-    display: grid;
-    place-items: center;
+    display: grid; place-items: center;
     transition: transform .15s ease, background .15s ease, border-color .15s ease;
   }
-  .reel-action-btn:hover .reel-action-circle {
-    transform: scale(1.08);
-    background: var(--navy);
-    border-color: var(--yellow);
-  }
+  .reel-action-btn:hover .reel-action-circle { transform: scale(1.08); background: var(--navy); border-color: var(--yellow); }
   .reel-action-badge {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    background: var(--yellow);
-    color: var(--navy);
-    font-size: 10.5px;
-    font-weight: 800;
-    min-width: 20px;
-    height: 20px;
-    padding: 0 5px;
-    border-radius: 999px;
-    display: grid;
-    place-items: center;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    position: absolute; top: -4px; right: -4px;
+    background: var(--yellow); color: var(--navy);
+    font-size: 10.5px; font-weight: 800;
+    min-width: 20px; height: 20px; padding: 0 5px;
+    border-radius: 999px; display: grid; place-items: center;
   }
 
-  /* Bottom content overlay */
+  /* Bottom Content Overlay */
   .reel-content {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    left: 0; right: 0; bottom: 0;
     z-index: 12;
-    padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+    padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column; gap: 8px;
   }
-  .reel-meta-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    padding-left: 62px;
-  }
-  .reel-cat {
-    display: inline-flex;
-    align-items: center;
-    background: var(--yellow);
-    color: var(--navy);
-    font-size: 11px;
-    font-weight: 800;
-    padding: 3px 10px;
-    border-radius: 999px;
-  }
+  .reel-meta-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 58px; }
+  .reel-cat { display: inline-flex; align-items: center; background: var(--yellow); color: var(--navy); font-size: 11px; font-weight: 800; padding: 3px 10px; border-radius: 999px; }
   .reel-promo-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(241, 208, 37, 0.65);
+    display: inline-flex; align-items: center; gap: 5px;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(241, 208, 37, 0.72);
     backdrop-filter: blur(8px);
-    color: #fff;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 700;
-    max-width: 220px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: #fff; padding: 3px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 700;
+    max-width: 215px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .reel-promo-chip strong { color: var(--yellow); }
   .reel-title {
-    margin: 0;
-    padding-left: 62px;
-    font-size: 20px;
-    font-weight: 800;
-    line-height: 1.42;
-    color: #fff;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+    margin: 0; padding-left: 58px;
+    font-size: 18px; font-weight: 800; line-height: 1.42; color: #fff;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .reel-excerpt {
-    margin: 0;
-    padding-left: 62px;
-    font-size: 13px;
-    line-height: 1.55;
-    color: rgba(232, 244, 249, 0.9);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    margin: 0; padding-left: 58px;
+    font-size: 12.5px; line-height: 1.5; color: rgba(240, 247, 250, 0.92);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
   .reel-cta-btn {
-    margin-top: 4px;
-    width: 100%;
-    height: 48px;
-    border-radius: 14px;
-    background: var(--yellow-grad);
-    color: var(--navy);
-    font-size: 15px;
-    font-weight: 800;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    box-shadow: 0 10px 24px rgba(241, 208, 37, 0.32);
-    transition: transform .15s ease, filter .15s ease;
+    margin-top: 4px; width: 100%; height: 46px;
+    border-radius: 13px; background: var(--yellow-grad); color: var(--navy);
+    font-size: 14.5px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+    box-shadow: 0 8px 20px rgba(241, 208, 37, 0.32);
   }
-  .reel-cta-btn:hover { transform: translateY(-1px); filter: brightness(1.04); }
-  .reel-swipe-hint {
-    text-align: center;
-    color: rgba(255, 255, 255, 0.65);
-    font-size: 11px;
-    line-height: 1;
-    animation: reelBounce 1.8s infinite;
-  }
-  @keyframes reelBounce {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-4px); }
-  }
+  .reel-swipe-hint { text-align: center; color: rgba(255, 255, 255, 0.65); font-size: 11px; line-height: 1; animation: reelBounce 1.8s infinite; }
+  @keyframes reelBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 
-  /* Full-screen Sponsored Banner Reel Slide */
-  .reel-slide.reel-ad-slide {
-    background: #102135;
-  }
-  .reel-ad-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: var(--yellow);
-    color: var(--navy);
-    font-size: 11.5px;
-    font-weight: 800;
-    padding: 4px 12px;
-    border-radius: 999px;
-    box-shadow: 0 4px 12px rgba(241, 208, 37, 0.35);
-  }
-  .reel-ad-discount {
-    display: inline-flex;
-    align-items: center;
-    background: #ef4444;
-    color: #fff;
-    font-size: 11.5px;
-    font-weight: 800;
-    padding: 4px 10px;
-    border-radius: 999px;
-  }
-  .reel-ad-price {
-    font-size: 22px;
-    font-weight: 800;
-    color: var(--yellow);
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-  }
-  .reel-ad-price s {
-    font-size: 14px;
-    font-weight: 500;
-    color: rgba(255, 255, 255, 0.65);
-  }
-  .reel-ad-actions-row {
-    display: flex;
-    gap: 10px;
-    margin-top: 6px;
-  }
-  .reel-ad-actions-row .reel-cta-btn {
-    flex: 1;
-    margin-top: 0;
-  }
+  /* Full-screen Sponsored Banner Slide */
+  .reel-slide.reel-ad-slide { background: #13253a; }
+  .reel-ad-badge { display: inline-flex; align-items: center; gap: 5px; background: var(--yellow); color: var(--navy); font-size: 11.5px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
+  .reel-ad-discount { display: inline-flex; align-items: center; background: #ef4444; color: #fff; font-size: 11.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; }
+  .reel-ad-price { font-size: 22px; font-weight: 800; color: var(--yellow); display: flex; align-items: baseline; gap: 10px; }
+  .reel-ad-price s { font-size: 14px; font-weight: 500; color: rgba(255, 255, 255, 0.7); }
+  .reel-ad-actions-row { display: flex; gap: 10px; margin-top: 4px; }
+  .reel-ad-actions-row .reel-cta-btn { flex: 1; margin-top: 0; }
   .reel-skip-btn {
-    height: 48px;
-    padding: 0 16px;
-    border-radius: 14px;
-    border: 1.5px solid rgba(255, 255, 255, 0.35);
-    background: rgba(28, 52, 82, 0.72);
-    backdrop-filter: blur(8px);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 800;
-    cursor: pointer;
-    white-space: nowrap;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    transition: background .15s ease, border-color .15s ease;
+    height: 46px; padding: 0 16px; border-radius: 13px;
+    border: 1.5px solid rgba(255, 255, 255, 0.4);
+    background: rgba(28, 52, 82, 0.75); backdrop-filter: blur(8px);
+    color: #fff; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap;
   }
-  .reel-skip-btn:hover { background: rgba(28, 52, 82, 0.95); border-color: var(--yellow); }
 
-  /* Desktop prev/next navigation arrows */
+  /* Desktop prev/next arrows */
   .reels-desktop-nav {
-    display: none;
-    position: absolute;
-    left: calc(50% - 280px);
-    top: 50%;
-    transform: translateY(-50%);
-    flex-direction: column;
-    gap: 12px;
-    z-index: 20;
+    display: none; position: absolute; left: calc(50% - 280px); top: 50%;
+    transform: translateY(-50%); flex-direction: column; gap: 12px; z-index: 20;
   }
   @media (min-width: 720px) { .reels-desktop-nav { display: flex; } }
   .reels-desktop-nav button {
-    width: 46px;
-    height: 46px;
-    border-radius: 50%;
+    width: 46px; height: 46px; border-radius: 50%;
     border: 1px solid rgba(255, 255, 255, 0.22);
-    background: rgba(28, 52, 82, 0.85);
-    color: var(--yellow);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    transition: transform .15s ease, background .15s ease;
+    background: rgba(28, 52, 82, 0.85); color: var(--yellow);
+    display: grid; place-items: center; cursor: pointer;
   }
-  .reels-desktop-nav button:hover { background: var(--yellow); color: var(--navy); transform: scale(1.06); }
+  .reels-desktop-nav button:hover { background: var(--yellow); color: var(--navy); }
 
   /* Toast */
   .reel-toast {
-    position: fixed;
-    top: 70px;
-    left: 50%;
-    transform: translateX(-50%) translateY(-12px);
-    background: var(--yellow);
-    color: var(--navy);
-    font-size: 12.5px;
-    font-weight: 800;
-    padding: 8px 18px;
-    border-radius: 999px;
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity .22s ease, transform .22s ease;
-    z-index: 100;
+    position: fixed; top: 68px; left: 50%; transform: translateX(-50%) translateY(-10px);
+    background: var(--yellow); color: var(--navy); font-size: 12.5px; font-weight: 800;
+    padding: 8px 18px; border-radius: 999px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+    opacity: 0; pointer-events: none; transition: all .22s ease; z-index: 100;
   }
   .reel-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-  /* Slide-up Comments Bottom Sheet */
+  /* Comments Bottom Sheet */
   .comments-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(10, 20, 32, 0.55);
-    backdrop-filter: blur(2px);
-    z-index: 60;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity .25s ease;
+    position: fixed; inset: 0; background: rgba(10, 20, 32, 0.52); backdrop-filter: blur(2px);
+    z-index: 60; opacity: 0; pointer-events: none; transition: opacity .25s ease;
   }
   .comments-backdrop.open { opacity: 1; pointer-events: auto; }
-
   .comments-sheet {
-    position: fixed;
-    left: 50%;
-    bottom: 0;
-    width: 100%;
-    max-width: 440px;
-    height: 68dvh;
-    background: var(--surface);
-    color: var(--text);
-    border-radius: 24px 24px 0 0;
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.35);
-    z-index: 70;
-    display: flex;
-    flex-direction: column;
-    transform: translate(-50%, 100%);
-    transition: transform .3s cubic-bezier(.32, .72, 0, 1);
+    position: fixed; left: 50%; bottom: 0; width: 100%; max-width: 440px; height: 68dvh;
+    background: var(--surface); color: var(--text); border-radius: 24px 24px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.35); z-index: 70;
+    display: flex; flex-direction: column;
+    transform: translate(-50%, 100%); transition: transform .3s cubic-bezier(.32, .72, 0, 1);
   }
   .comments-sheet.open { transform: translate(-50%, 0); }
-  .sheet-handle {
-    width: 42px;
-    height: 4px;
-    background: var(--border);
-    border-radius: 999px;
-    margin: 10px auto 4px;
-    flex-shrink: 0;
-  }
-  .sheet-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 8px 18px 12px;
-    border-bottom: 1px solid var(--border);
-    flex-shrink: 0;
-  }
+  .sheet-handle { width: 42px; height: 4px; background: var(--border); border-radius: 999px; margin: 10px auto 4px; flex-shrink: 0; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 18px 12px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
   .sheet-head h3 { margin: 0; font-size: 16px; font-weight: 800; color: var(--navy); }
-  .sheet-close {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--navy);
-    font-size: 18px;
-    line-height: 1;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-  }
-  .sheet-list {
-    flex: 1;
-    overflow-y: auto;
-    padding: 14px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .sheet-list .comment {
-    display: flex;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-  .sheet-list .avatar {
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    background: var(--navy);
-    color: var(--yellow);
-    font-size: 13px;
-    font-weight: 800;
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-  }
+  .sheet-close { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--navy); font-size: 18px; display: grid; place-items: center; cursor: pointer; }
+  .sheet-list { flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .sheet-list .comment { display: flex; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+  .sheet-list .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--navy); color: var(--yellow); font-size: 13px; font-weight: 800; display: grid; place-items: center; flex-shrink: 0; }
   .sheet-list .comment-body { flex: 1; min-width: 0; }
   .sheet-list .comment-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 3px; flex-wrap: wrap; }
   .sheet-list .comment-head b { font-size: 13px; color: var(--navy); }
   .sheet-list .comment-head span { font-size: 11px; color: var(--muted); }
   .sheet-list .comment-body p { margin: 0; font-size: 13px; color: var(--text); line-height: 1.5; }
   .sheet-list .comment-actions { display: none; }
-
-  .sheet-form {
-    padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--border);
-    background: var(--surface);
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    flex-shrink: 0;
-  }
+  .sheet-form { padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
   .sheet-form-row { display: flex; gap: 6px; }
-  .sheet-form input {
-    font-family: inherit;
-    font-size: 12.5px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text);
-    border-radius: 10px;
-    padding: 8px 10px;
-    outline: none;
-    width: 100%;
-  }
+  .sheet-form input { font-family: inherit; font-size: 12.5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 10px; padding: 8px 10px; outline: none; width: 100%; }
   .sheet-form input:focus { border-color: var(--navy); background: #fff; }
   .sheet-submit-row { display: flex; gap: 8px; align-items: center; }
-  .sheet-spam-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 4px 8px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--navy);
-    white-space: nowrap;
-  }
+  .sheet-spam-pill { display: inline-flex; align-items: center; gap: 5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 4px 8px; font-size: 12px; font-weight: 700; color: var(--navy); white-space: nowrap; }
   .sheet-spam-pill input { width: 46px; padding: 4px; text-align: center; background: #fff; }
-  .sheet-send-btn {
-    width: 42px;
-    height: 40px;
-    border-radius: 12px;
-    border: none;
-    background: var(--navy);
-    color: var(--yellow);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    flex-shrink: 0;
-  }
+  .sheet-send-btn { width: 42px; height: 40px; border-radius: 12px; border: none; background: var(--navy); color: var(--yellow); display: grid; place-items: center; cursor: pointer; flex-shrink: 0; }
   .sheet-msg { font-size: 12px; font-weight: 700; display: none; }
 </style>
 </head>
@@ -725,7 +501,6 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   </div>
 
   <div class="reels-phone">
-    <!-- Floating Top Bar -->
     <div class="reels-topbar">
       <a href="/" class="reels-back" title="العودة للرئيسية" aria-label="العودة للرئيسية">
         <i data-lucide="arrow-right"></i>
@@ -739,15 +514,12 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       <div style="width:38px;"></div>
     </div>
 
-    <!-- Snap-Scroll Vertical Reels Feed -->
     <div class="reels-feed" id="reels-feed"></div>
   </div>
 </div>
 
-<!-- Toast Notification -->
 <div class="reel-toast" id="reel-toast"></div>
 
-<!-- Comments Bottom Sheet Drawer -->
 <div class="comments-backdrop" id="comments-backdrop"></div>
 <div class="comments-sheet" id="comments-sheet" role="dialog" aria-modal="true" aria-label="التعليقات">
   <div class="sheet-handle"></div>
@@ -785,46 +557,96 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   var feed = document.getElementById('reels-feed');
   var toast = document.getElementById('reel-toast');
   var initialItems = <?= json_encode($initialItems, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
-  var loadedIds = [];
+  var initialTitle = <?= json_encode((string) $article['title'], JSON_UNESCAPED_UNICODE) ?>;
+  var seenIds = [];
+  var recentIds = [];
   var trackedIds = {};
   var isLoadingMore = false;
-  var hasMore = true;
   var jbProducts = [];
   var activeCommentPostId = 0;
   var contentSlidesCount = 0;
   var adSlideCursor = 0;
-  var AD_EVERY_N_SLIDES = 4;
+  var AD_EVERY_N_SLIDES = 3;
 
   function esc(v) {
     return String(v == null ? '' : v)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-
   function showToast(msg) {
     toast.textContent = msg;
     toast.classList.add('show');
     setTimeout(function () { toast.classList.remove('show'); }, 2000);
   }
-
   function refreshIcons() {
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
       window.lucide.createIcons();
     }
   }
 
-  function buildPromoTrackUrl(productId, postId, placement) {
+  // Interests stored in BOTH cookie (for server-side personalization) AND localStorage
+  function readInterestMap() {
+    try {
+      var fromLs = JSON.parse(localStorage.getItem('9sty_reels_interests') || '{}');
+      if (fromLs && typeof fromLs === 'object') return fromLs;
+    } catch (e) {}
+    return {};
+  }
+  function recordCategoryInterest(catId) {
+    if (!catId || Number(catId) <= 0) return;
+    try {
+      var map = readInterestMap();
+      var k = String(catId);
+      map[k] = (Number(map[k]) || 0) + 1;
+      var serialized = JSON.stringify(map);
+      localStorage.setItem('9sty_reels_interests', serialized);
+      var exp = new Date(Date.now() + 30 * 86400 * 1000).toUTCString();
+      document.cookie = '9sty_interests=' + encodeURIComponent(serialized) + '; expires=' + exp + '; path=/; SameSite=Lax';
+    } catch (e) {}
+  }
+  function getInterestCatsParam() {
+    var map = readInterestMap();
+    var keys = Object.keys(map).filter(function (k) { return Number(k) > 0; });
+    keys.sort(function (a, b) { return (map[b] || 0) - (map[a] || 0); });
+    return keys.slice(0, 5).join(',');
+  }
+
+  function resolveShareData(item) {
+    var shortCode = item.short_code || '';
+    var baseUrl = item.base_short_url || (window.location.origin + '/' + item.slug);
+    var siCode = item.si_code || '';
+    if (shortCode) {
+      try {
+        var key = '9sty_si_' + shortCode;
+        var saved = localStorage.getItem(key);
+        if (saved && /^[A-Za-z0-9]{5,16}$/.test(saved)) {
+          siCode = saved;
+        } else if (siCode) {
+          localStorage.setItem(key, siCode);
+        }
+      } catch (e) {}
+    }
+    var fullUrl = baseUrl + (siCode ? ((baseUrl.indexOf('?') !== -1 ? '&' : '?') + 'si=' + encodeURIComponent(siCode)) : '');
+    return { shortCode: shortCode, siCode: siCode, url: fullUrl };
+  }
+
+  function trackReelShare(item, shareInfo, platform) {
     var payload = JSON.stringify({
-      p: productId,
-      art: postId || '',
-      pl: placement || 'short_reel',
-      u: window.location.pathname || '/'
+      post_id: item.id,
+      short_code: shareInfo.shortCode,
+      si_code: shareInfo.siCode,
+      platform: platform || 'share'
     });
-    var encoded = btoa(unescape(encodeURIComponent(payload)))
-      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon('/share-api.php', new Blob([payload], { type: 'application/json' }));
+    } else if (window.fetch) {
+      fetch('/share-api.php', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: payload, keepalive: true }).catch(function () {});
+    }
+  }
+
+  function buildPromoTrackUrl(productId, postId, placement) {
+    var payload = JSON.stringify({ p: productId, art: postId || '', pl: placement || 'short_reel', u: window.location.pathname || '/' });
+    var encoded = btoa(unescape(encodeURIComponent(payload))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return '/go/JBpid' + encoded;
   }
 
@@ -856,7 +678,10 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     var badgeLabel = product.tag || 'إعلان • عرض مميز';
 
     sec.innerHTML =
-      '<img class="reel-bg" src="' + esc(product.image) + '" alt="' + esc(product.name) + '" loading="lazy" onerror="this.onerror=null;this.src=\'<?= FALLBACK_IMAGE ?>\';">' +
+      '<img class="reel-bg-blur" src="' + esc(product.image) + '" alt="" aria-hidden="true">' +
+      '<div class="reel-media-wrap">' +
+        '<img class="reel-media-img" src="' + esc(product.image) + '" alt="' + esc(product.name) + '" loading="lazy" onerror="this.onerror=null;this.src=\'<?= FALLBACK_IMAGE ?>\';">' +
+      '</div>' +
       '<div class="reel-gradient"></div>' +
       '<div class="reel-content">' +
         '<div class="reel-meta-row" style="padding-left:0;">' +
@@ -890,93 +715,45 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         slide.setAttribute('data-ad-after', '1');
         var prod = jbProducts[adSlideCursor % jbProducts.length];
         adSlideCursor++;
-        var adNode = createAdSlide(prod);
-        slide.parentNode.insertBefore(adNode, slide.nextSibling);
+        slide.parentNode.insertBefore(createAdSlide(prod), slide.nextSibling);
       }
     });
   }
 
-  function getInterestCatsParam() {
-    try {
-      var map = JSON.parse(localStorage.getItem('9sty_reels_interests') || '{}') || {};
-      var entries = Object.keys(map).filter(function (k) { return Number(k) > 0; });
-      entries.sort(function (a, b) { return (map[b] || 0) - (map[a] || 0); });
-      return entries.slice(0, 5).join(',');
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function recordCategoryInterest(catId) {
-    if (!catId || Number(catId) <= 0) return;
-    try {
-      var map = JSON.parse(localStorage.getItem('9sty_reels_interests') || '{}') || {};
-      map[String(catId)] = (Number(map[String(catId)]) || 0) + 1;
-      localStorage.setItem('9sty_reels_interests', JSON.stringify(map));
-    } catch (e) {}
-  }
-
-  function resolveShareData(item) {
-    var shortCode = item.short_code || '';
-    var baseUrl = item.base_short_url || (window.location.origin + '/' + item.slug);
-    var siCode = item.si_code || '';
-    if (shortCode) {
-      try {
-        var key = '9sty_si_' + shortCode;
-        var saved = localStorage.getItem(key);
-        if (saved && /^[A-Za-z0-9]{5,16}$/.test(saved)) {
-          siCode = saved;
-        } else if (siCode) {
-          localStorage.setItem(key, siCode);
-        }
-      } catch (e) {}
-    }
-    var fullUrl = baseUrl;
-    if (siCode) {
-      fullUrl += (fullUrl.indexOf('?') !== -1 ? '&' : '?') + 'si=' + encodeURIComponent(siCode);
-    }
-    return { shortCode: shortCode, siCode: siCode, url: fullUrl };
-  }
-
-  function trackReelShare(item, shareInfo, platform) {
-    var payload = JSON.stringify({
-      post_id: item.id,
-      short_code: shareInfo.shortCode,
-      si_code: shareInfo.siCode,
-      platform: platform || 'share'
-    });
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon('/share-api.php', new Blob([payload], { type: 'application/json' }));
-    } else if (window.fetch) {
-      fetch('/share-api.php', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        keepalive: true
-      }).catch(function () {});
-    }
-  }
-
   function createSlide(item) {
-    if (loadedIds.indexOf(item.id) !== -1) return null;
-    loadedIds.push(item.id);
-    var shareInfo = resolveShareData(item);
+    if (seenIds.indexOf(item.id) === -1) seenIds.push(item.id);
+    recentIds.push(item.id);
+    if (recentIds.length > 6) recentIds.shift();
 
+    var shareInfo = resolveShareData(item);
     var sec = document.createElement('section');
     sec.className = 'reel-slide';
     sec.setAttribute('data-post-id', String(item.id));
     sec.setAttribute('data-category-id', String(item.category_id || 0));
     sec.setAttribute('data-slug', item.slug);
-    sec.setAttribute('data-short-url', shareInfo.url);
     sec.setAttribute('data-title', item.title);
     sec.setAttribute('data-comments-count', String(item.comments_count || 0));
 
+    var mediaHtml = '';
+    if (item.youtube_id) {
+      mediaHtml =
+        '<div class="reel-media-wrap">' +
+          '<iframe class="reel-yt-frame" src="https://www.youtube-nocookie.com/embed/' + esc(item.youtube_id) + '?rel=0&modestbranding=1&playsinline=1" title="' + esc(item.title) + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe>' +
+        '</div>';
+    } else {
+      mediaHtml =
+        '<img class="reel-bg-blur" src="' + esc(item.image) + '" alt="" aria-hidden="true" onerror="this.style.display=\'none\';">' +
+        '<div class="reel-media-wrap">' +
+          '<img class="reel-media-img" src="' + esc(item.image) + '" alt="' + esc(item.title) + '" loading="lazy" onerror="this.onerror=null;this.src=\'<?= FALLBACK_IMAGE ?>\';">' +
+        '</div>';
+    }
+
     sec.innerHTML =
-      '<img class="reel-bg" src="' + esc(item.image) + '" alt="' + esc(item.title) + '" loading="lazy" onerror="this.onerror=null;this.src=\'<?= FALLBACK_IMAGE ?>\';">' +
+      mediaHtml +
       '<div class="reel-gradient"></div>' +
       '<div class="reel-actions">' +
         '<button type="button" class="reel-action-btn" data-action="comment">' +
-          '<span class="reel-action-circle"><i data-lucide="message-circle"></i><span class="reel-action-badge" id="reel-cmt-cnt-' + item.id + '">' + Number(item.comments_count || 0) + '</span></span>' +
+          '<span class="reel-action-circle"><i data-lucide="message-circle"></i><span class="reel-action-badge reel-cmt-badge-' + item.id + '">' + Number(item.comments_count || 0) + '</span></span>' +
           '<span>تعليق</span>' +
         '</button>' +
         '<button type="button" class="reel-action-btn" data-action="share">' +
@@ -991,6 +768,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       '<div class="reel-content">' +
         '<div class="reel-meta-row">' +
           '<span class="reel-cat">' + esc(item.category_name || 'أخبار المغرب') + '</span>' +
+          (item.youtube_id ? '<span class="reel-cat" style="background:#ef4444;color:#fff;">▶ فيديو</span>' : '') +
           '<span class="reel-promo-slot" data-post-id="' + item.id + '"></span>' +
         '</div>' +
         '<h2 class="reel-title">' + esc(item.title) + '</h2>' +
@@ -999,7 +777,6 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         '<div class="reel-swipe-hint">⌃</div>' +
       '</div>';
 
-    // Action button listeners
     sec.querySelector('[data-action="comment"]').addEventListener('click', function () {
       openCommentsSheet(item.id, Number(sec.getAttribute('data-comments-count') || 0));
     });
@@ -1029,12 +806,21 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     return sec;
   }
 
-  // Observe active slide for URL sync, interest tracking, visit tracking & infinite scroll prefetch
   var slideObserver = new IntersectionObserver(function (entries) {
     entries.forEach(function (entry) {
-      if (!entry.isIntersecting || entry.intersectionRatio < 0.6) return;
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.55) return;
       var slide = entry.target;
-      var postId = Number(slide.getAttribute('data-post-id'));
+      var allSlides = feed.querySelectorAll('.reel-slide');
+      var idx = Array.prototype.indexOf.call(allSlides, slide);
+
+      // Prefetch more slides proactively — ALWAYS infinite!
+      if (!isLoadingMore && idx >= allSlides.length - 3) {
+        loadMoreReels();
+      }
+
+      var postId = Number(slide.getAttribute('data-post-id') || 0);
+      if (!postId) return; // Ad slide
+
       var catId = Number(slide.getAttribute('data-category-id') || 0);
       var slug = slide.getAttribute('data-slug');
       var title = slide.getAttribute('data-title');
@@ -1044,22 +830,15 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       }
       if (title) document.title = title + ' — 9sty';
 
-      if (postId && !trackedIds[postId]) {
+      if (!trackedIds[postId]) {
         trackedIds[postId] = true;
         recordCategoryInterest(catId);
         if (postId !== Number(initialItems[0].id)) {
           fetch('/shorts-api.php?action=track&id=' + postId).catch(function () {});
         }
       }
-
-      // Prefetch more news/shorts when 2 slides from bottom
-      var allSlides = feed.querySelectorAll('.reel-slide');
-      var idx = Array.prototype.indexOf.call(allSlides, slide);
-      if (hasMore && !isLoadingMore && idx >= allSlides.length - 2) {
-        loadMoreReels();
-      }
     });
-  }, { root: feed, threshold: 0.6 });
+  }, { root: feed, threshold: 0.55 });
 
   function appendItems(items) {
     items.forEach(function (item) {
@@ -1072,7 +851,9 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
           node.setAttribute('data-ad-after', '1');
           var prod = jbProducts[adSlideCursor % jbProducts.length];
           adSlideCursor++;
-          feed.appendChild(createAdSlide(prod));
+          var adNode = createAdSlide(prod);
+          feed.appendChild(adNode);
+          slideObserver.observe(adNode);
         }
       }
     });
@@ -1081,18 +862,25 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   }
 
   function loadMoreReels() {
+    if (isLoadingMore) return;
     isLoadingMore = true;
     var interests = getInterestCatsParam();
-    var url = '/shorts-api.php?action=list&limit=6&exclude=' + encodeURIComponent(loadedIds.join(',')) + (interests ? '&interests=' + encodeURIComponent(interests) : '');
-    fetch(url)
+    var params = [
+      'action=list',
+      'limit=6',
+      'exclude=' + encodeURIComponent(seenIds.join(',')),
+      'recent=' + encodeURIComponent(recentIds.join(',')),
+      'q=' + encodeURIComponent(initialTitle)
+    ];
+    if (interests) params.push('interests=' + encodeURIComponent(interests));
+
+    fetch('/shorts-api.php?' + params.join('&'))
       .then(function (r) { return r.json(); })
       .then(function (d) {
         isLoadingMore = false;
-        if (!d.success || !d.items || !d.items.length) {
-          hasMore = false;
-          return;
-        }
-        hasMore = Boolean(d.has_more);
+        if (!d.success || !d.items || !d.items.length) return;
+        // If API recycled posts, keep seenIds trimmed so next wave rotates nicely too
+        if (seenIds.length > 40) seenIds = seenIds.slice(-15);
         appendItems(d.items);
       })
       .catch(function () { isLoadingMore = false; });
@@ -1103,7 +891,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   appendItems(initialItems);
   trackedIds[initialItems[0].id] = true;
 
-  // Fetch promo products for compact sponsor chips AND full-screen banner slides inside Reels
+  // Fetch promo products for compact sponsor chips AND full-screen banner slides
   fetch('/banners-api.php')
     .then(function (r) { return r.json(); })
     .then(function (products) {
@@ -1116,7 +904,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
     })
     .catch(function () {});
 
-  // Desktop prev/next arrow buttons
+  // Desktop prev/next buttons
   var prevBtn = document.getElementById('reel-prev-btn');
   var nextBtn = document.getElementById('reel-next-btn');
   if (prevBtn) prevBtn.addEventListener('click', function () { feed.scrollBy({ top: -feed.clientHeight, behavior: 'smooth' }); });
@@ -1187,14 +975,10 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
           msgBox.textContent = d.message || 'تم نشر تعليقك بنجاح!';
           form.comment.value = '';
           form.spam_answer.value = '';
-          // Update counters live
           var newCnt = Number(countEl.textContent || 0) + 1;
           countEl.textContent = String(newCnt);
-          var badge = document.getElementById('reel-cmt-cnt-' + activeCommentPostId);
-          if (badge) badge.textContent = String(newCnt);
-          var slide = feed.querySelector('.reel-slide[data-post-id="' + activeCommentPostId + '"]');
-          if (slide) slide.setAttribute('data-comments-count', String(newCnt));
-          // Reload comments list & refresh spam challenge
+          document.querySelectorAll('.reel-cmt-badge-' + activeCommentPostId).forEach(function (el) { el.textContent = String(newCnt); });
+          document.querySelectorAll('.reel-slide[data-post-id="' + activeCommentPostId + '"]').forEach(function (s) { s.setAttribute('data-comments-count', String(newCnt)); });
           openCommentsSheet(activeCommentPostId, newCnt);
           refreshSpamChallenge();
         } else {
