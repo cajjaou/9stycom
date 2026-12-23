@@ -6,6 +6,25 @@
 
 declare(strict_types=1);
 
+session_set_cookie_params([
+    'httponly' => true,
+    'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+    'samesite' => 'Strict',
+    'path' => '/',
+]);
+session_start();
+
+if (empty($_SESSION['admin_logged'])) {
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' || isset($_GET['action'])) {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'message' => 'يجب تسجيل الدخول كمدير أولاً.']);
+        exit;
+    }
+    header('Location: /dashbarod/');
+    exit;
+}
+
 if (file_exists(__DIR__ . '/errors.php')) {
     require_once __DIR__ . '/errors.php';
 }
@@ -394,6 +413,13 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
     flex-direction: column;
     align-items: center;
   }
+  @media (min-width: 961px) {
+    .preview-panel {
+      position: sticky;
+      top: 20px;
+      align-self: start;
+    }
+  }
   .preview-meta {
     width: 100%;
     display: flex;
@@ -505,6 +531,13 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
         <button type="button" class="preset-btn" onclick="document.getElementById('logo-input').click()">رفع شعار مخصص (Override)</button>
         <input type="file" id="logo-input" accept="image/*" style="display:none;">
       </div>
+      <div class="sliders" style="margin-top:8px;">
+        <div class="slider-row">
+          <span>حجم الشعار</span>
+          <input type="range" id="logo-size-range" min="40" max="180" step="2" value="92">
+          <span class="val" id="logo-size-val">92px</span>
+        </div>
+      </div>
       <label class="toggle-row">
         <input type="checkbox" id="logo-white-toggle">
         <span>تحويل الشعار للأبيض مع ظل واضح (مفيد للصور الداكنة)</span>
@@ -557,7 +590,8 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
     navy: '#18324D',
     accent: '#F2D622',
     red: '#EF4444',
-    whiteLogo: false
+    whiteLogo: false,
+    logoSize: 92
   };
 
   function showStatus(msg, ok) {
@@ -622,6 +656,7 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
   }
 
   function drawRoundedRect(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
     ctx.beginPath();
     ctx.moveTo(x + r, y);
     ctx.lineTo(x + w - r, y);
@@ -695,7 +730,7 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
 
     // Top-right brand logo
     if (state.logoImg && state.logoImg.naturalWidth) {
-      var logoH = 92;
+      var logoH = state.logoSize || 92;
       var logoW = logoH * (state.logoImg.naturalWidth / state.logoImg.naturalHeight);
       drawLogoAt(W - 45 - logoW, 40, logoH, { shadow: true, white: state.whiteLogo });
     }
@@ -875,6 +910,12 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
 
   document.getElementById('logo-white-toggle').addEventListener('change', function (e) {
     state.whiteLogo = e.target.checked;
+    render();
+  });
+
+  document.getElementById('logo-size-range').addEventListener('input', function (e) {
+    state.logoSize = parseInt(e.target.value, 10) || 92;
+    document.getElementById('logo-size-val').textContent = state.logoSize + 'px';
     render();
   });
 
