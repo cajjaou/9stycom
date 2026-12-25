@@ -14,7 +14,7 @@ $navCategories = $pdo->query("
 
 // Retrieve active AdSense client ID from database
 $ads = get_adsense_ads();
-$adClient = 'ca-pub-1234567890123456'; // Default fallback publisher ID
+$adClient = 'ca-pub-6640038478463387'; // Real publisher ID fallback matching ads.txt
 if (!empty($ads)) {
     $firstAd = reset($ads);
     if (!empty($firstAd['ad_client'])) {
@@ -1037,9 +1037,7 @@ if (!empty($ads)) {
     nav.desktop-nav { display: none; }
     .mobile-menu-btn { display: inline-flex; }
     .mobile-cat-strip { display: flex; }
-    body { padding-bottom: 72px; }
-    #push-subscribe-box { bottom: 82px !important; right: 14px !important; left: 14px !important; max-width: none !important; width: auto !important; }
-    footer { padding-bottom: 88px; }
+    #push-subscribe-box { bottom: 18px !important; right: 14px !important; left: 14px !important; max-width: none !important; width: auto !important; }
   }
   @media (max-width: 640px) {
     .topbar-inner { font-size: 11px; padding: 6px 14px; gap: 8px; }
@@ -1118,6 +1116,17 @@ window.refreshIcons = function () {
     if (window.lucide && typeof window.lucide.createIcons === 'function') {
         window.lucide.createIcons();
     }
+};
+window.activateAdsenseSlots = function (root) {
+    var scope = root || document;
+    var slots = scope.querySelectorAll('ins.adsbygoogle:not([data-adsbygoogle-status])');
+    if (!slots.length) return;
+    window.adsbygoogle = window.adsbygoogle || [];
+    slots.forEach(function (ins) {
+        try {
+            window.adsbygoogle.push({});
+        } catch (e) {}
+    });
 };
 window.addEventListener('load', function () {
     if (!window.lucide) {

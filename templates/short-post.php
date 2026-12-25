@@ -20,6 +20,29 @@ if (!function_exists('bot_guard_is_human') || bot_guard_is_human()) {
 
 $siteUrl = rtrim((string) (get_setting('site_url', 'https://9sty.com') ?: 'https://9sty.com'), '/');
 
+// Resolve active AdSense configuration so Reels monetize with Google AdSense
+$reelAds = function_exists('get_adsense_ads') ? get_adsense_ads() : [];
+$reelAdClient = 'ca-pub-6640038478463387';
+$reelAdSlot = '';
+$reelAdFormat = 'auto';
+foreach (['article_middle', 'article_top', 'home_top', 'sidebar_top'] as $prefSlot) {
+    if (!empty($reelAds[$prefSlot]['ad_client']) && !empty($reelAds[$prefSlot]['ad_slot'])) {
+        $reelAdClient = (string) $reelAds[$prefSlot]['ad_client'];
+        $reelAdSlot = (string) $reelAds[$prefSlot]['ad_slot'];
+        $reelAdFormat = (string) ($reelAds[$prefSlot]['ad_format'] ?: 'auto');
+        break;
+    }
+}
+if ($reelAdSlot === '' && !empty($reelAds)) {
+    $firstAd = reset($reelAds);
+    if (!empty($firstAd['ad_client'])) {
+        $reelAdClient = (string) $firstAd['ad_client'];
+    }
+    if (!empty($firstAd['ad_slot'])) {
+        $reelAdSlot = (string) $firstAd['ad_slot'];
+    }
+}
+
 function reel_tpl_youtube_id(string $url): string
 {
     if (preg_match('/(?:youtube\.com\/(?:shorts\/|embed\/|watch\?.*?v=)|youtu\.be\/)([A-Za-z0-9_-]{11})/i', trim($url), $m)) {
@@ -179,6 +202,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&display=swap" rel="stylesheet">
 <script defer src="https://cdn.jsdelivr.net/npm/lucide@0.400.0/dist/umd/lucide.min.js"></script>
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=<?= htmlspecialchars($reelAdClient) ?>" crossorigin="anonymous"></script>
 <?= render_tracking_codes() ?>
 <style>
   :root {
@@ -416,6 +440,37 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   .reel-swipe-hint { text-align: center; color: rgba(255, 255, 255, 0.65); font-size: 11px; line-height: 1; animation: reelBounce 1.8s infinite; }
   @keyframes reelBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 
+  /* Full-screen AdSense Reel Slide */
+  .reel-slide.reel-adsense-slide {
+    background: #102135;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 72px 16px 88px;
+  }
+  .reel-adsense-box {
+    width: 100%;
+    max-width: 390px;
+    min-height: 280px;
+    background: rgba(255, 255, 255, 0.96);
+    border-radius: 16px;
+    padding: 12px;
+    text-align: center;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .reel-adsense-label {
+    font-size: 11px;
+    font-weight: 800;
+    color: #556b86;
+    margin-bottom: 8px;
+    letter-spacing: 0.5px;
+  }
+
   /* Full-screen Sponsored Banner Slide */
   .reel-slide.reel-ad-slide { background: #13253a; }
   .reel-ad-badge { display: inline-flex; align-items: center; gap: 5px; background: var(--yellow); color: var(--navy); font-size: 11.5px; font-weight: 800; padding: 4px 12px; border-radius: 999px; }
@@ -566,7 +621,11 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
   var activeCommentPostId = 0;
   var contentSlidesCount = 0;
   var adSlideCursor = 0;
-  var AD_EVERY_N_SLIDES = 3;
+  var ADSENSE_EVERY_N_SLIDES = 3;
+  var AD_EVERY_N_SLIDES = 8;
+  var REEL_AD_CLIENT = <?= json_encode($reelAdClient) ?>;
+  var REEL_AD_SLOT = <?= json_encode($reelAdSlot) ?>;
+  var REEL_AD_FORMAT = <?= json_encode($reelAdFormat) ?>;
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -659,6 +718,30 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       el.innerHTML = '<a class="reel-promo-chip" href="' + buildPromoTrackUrl(p.id, postId, 'short_reel') + '" target="_blank" rel="nofollow sponsored">عرض مميز: ' + esc(p.name) + priceTxt + '</a>';
       el.classList.add('filled');
     });
+  }
+
+  function createAdsenseSlide() {
+    var sec = document.createElement('section');
+    sec.className = 'reel-slide reel-adsense-slide';
+    sec.setAttribute('data-is-adsense', '1');
+    var slotAttr = REEL_AD_SLOT ? (' data-ad-slot="' + esc(REEL_AD_SLOT) + '"') : '';
+    sec.innerHTML =
+      '<div class="reel-adsense-box">' +
+        '<span class="reel-adsense-label">إعلان — Google AdSense</span>' +
+        '<ins class="adsbygoogle" style="display:block;width:100%;min-height:250px;" data-ad-client="' + esc(REEL_AD_CLIENT) + '"' + slotAttr + ' data-ad-format="' + esc(REEL_AD_FORMAT) + '" data-full-width-responsive="true"></ins>' +
+      '</div>' +
+      '<div class="reel-content" style="background:none;">' +
+        '<div class="reel-ad-actions-row">' +
+          '<button type="button" class="reel-cta-btn" data-action="skip-ad" style="margin-top:0;">متابعة الأخبار ↓</button>' +
+        '</div>' +
+      '</div>';
+    var skipBtn = sec.querySelector('[data-action="skip-ad"]');
+    if (skipBtn) {
+      skipBtn.addEventListener('click', function () {
+        feed.scrollBy({ top: feed.clientHeight, behavior: 'smooth' });
+      });
+    }
+    return sec;
   }
 
   function createAdSlide(product) {
@@ -899,6 +982,17 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         loadMoreReels();
       }
 
+      // Activate AdSense unit immediately when its Reel slide enters view
+      if (slide.getAttribute('data-is-adsense') === '1') {
+        var ins = slide.querySelector('ins.adsbygoogle:not([data-adsbygoogle-status])');
+        if (ins) {
+          try {
+            (window.adsbygoogle = window.adsbygoogle || []).push({});
+          } catch (e) {}
+        }
+        return;
+      }
+
       var postId = Number(slide.getAttribute('data-post-id') || 0);
       if (!postId) return; // Ad slide
 
@@ -928,7 +1022,11 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
         contentSlidesCount++;
         feed.appendChild(node);
         slideObserver.observe(node);
-        if (jbProducts.length && contentSlidesCount % AD_EVERY_N_SLIDES === 0) {
+        if (REEL_AD_SLOT && contentSlidesCount % ADSENSE_EVERY_N_SLIDES === 0) {
+          var adsNode = createAdsenseSlide();
+          feed.appendChild(adsNode);
+          slideObserver.observe(adsNode);
+        } else if (jbProducts.length && contentSlidesCount % AD_EVERY_N_SLIDES === 0) {
           node.setAttribute('data-ad-after', '1');
           var prod = jbProducts[adSlideCursor % jbProducts.length];
           adSlideCursor++;

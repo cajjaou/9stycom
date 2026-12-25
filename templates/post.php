@@ -123,20 +123,16 @@ try {
 } catch (Exception $e) {}
 
 /*
- * Deterministic high-visibility in-article banner spots:
- * always after paragraph 2 (if >= 3 paragraphs) and near 65% of the article.
+ * Single subtle in-article JanaBio slot near 65% of long articles so AdSense stays dominant.
  */
 $totalParagraphs = count($paragraphs);
 $midIdx = (int)floor($totalParagraphs / 2);
 $bannerAfter = [];
-if ($totalParagraphs >= 3) {
-    $bannerAfter[] = 1;
-}
 if ($totalParagraphs >= 6) {
     $secondSpot = max(3, (int)floor($totalParagraphs * 0.65));
-    if ($secondSpot !== $midIdx && !in_array($secondSpot, $bannerAfter, true)) {
+    if ($secondSpot !== $midIdx) {
         $bannerAfter[] = $secondSpot;
-    } elseif ($secondSpot + 1 < $totalParagraphs && !in_array($secondSpot + 1, $bannerAfter, true)) {
+    } elseif ($secondSpot + 1 < $totalParagraphs) {
         $bannerAfter[] = $secondSpot + 1;
     }
 }
@@ -280,10 +276,6 @@ require __DIR__ . '/header.php';
     })();
     </script>
 
-    <div class="jb-featured jb-slot" data-jb-featured-slot="0" data-jb-placement="article_top">
-      <div class="jb-skeleton-inline"></div>
-    </div>
-
     <div class="art-body">
       <?php foreach ($paragraphs as $i => $p):
           $isBlock = preg_match('/^<(h[1-6]|ul|ol|li|p|blockquote|div|pre|hr)\b/i', $p);
@@ -303,10 +295,6 @@ require __DIR__ . '/header.php';
           </div>
         <?php endif; ?>
       <?php endforeach; ?>
-    </div>
-
-    <div class="jb-featured jb-slot" data-jb-featured-slot="1" data-jb-placement="article_bottom">
-      <div class="jb-skeleton-inline"></div>
     </div>
 
     <?= render_adsense('article_bottom') ?>
@@ -731,6 +719,10 @@ require __DIR__ . '/header.php';
                           // Update scroll tracking variable
                           lastPostCreated = data.created_at;
                           
+                          // Activate AdSense units inside the newly loaded infinite-scroll article
+                          if (window.activateAdsenseSlots) {
+                              window.activateAdsenseSlots(container);
+                          }
                           // Load dynamic inline banners
                           if (window.fillInlineSlots && window.jbProducts) {
                               window.fillInlineSlots(window.jbProducts);
@@ -805,7 +797,7 @@ require __DIR__ . '/header.php';
     <div class="sidebar-block">
       <p class="sidebar-title promo-title"><i data-lucide="sparkles"></i> عروض مميزة — JanaBio</p>
       <div id="jb-sidebar-promos">
-        <?php for ($i = 0; $i < 4; $i++): ?>
+        <?php for ($i = 0; $i < 2; $i++): ?>
           <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>" data-jb-placement="sidebar"><div class="jb-skeleton" style="width:66px;height:66px;border-radius:8px;flex-shrink:0;"></div></div>
         <?php endfor; ?>
       </div>

@@ -2,9 +2,6 @@
 
 <footer>© 2026 9sty.com — جميع الحقوق محفوظة</footer>
 
-<!-- Mobile Sticky Bottom Promo Bar (<= 768px only, dismissible) -->
-<div id="jb-mobile-sticky" class="jb-mobile-sticky" aria-label="عرض مميز"></div>
-
 <script>
 /**
  * Async banner loader with placement-aware click tracking.
@@ -24,7 +21,6 @@ document.addEventListener('DOMContentLoaded', function () {
             fillFeedSlots(products);
             fillSidebarSlots(products);
             fillInlineSlots(products);
-            fillMobileSticky(products);
         })
         .catch(function (err) {
             console.error('jb banners failed to load:', err);
@@ -188,34 +184,6 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
     window.fillInlineSlots = fillInlineSlots;
-
-    function fillMobileSticky(products) {
-        var bar = document.getElementById('jb-mobile-sticky');
-        if (!bar) return;
-        try {
-            if (sessionStorage.getItem('jb_sticky_closed') === '1') return;
-        } catch (e) {}
-        var postId = document.body.getAttribute('data-post-id') || '';
-        var p = pickProduct(products, 2);
-        bar.innerHTML =
-            '<button type="button" class="jb-mobile-sticky-close" id="jb-sticky-close" aria-label="إغلاق">×</button>' +
-            '<a class="jb-mobile-sticky-link" href="' + trackUrl(p.id, postId, 'mobile_sticky') + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="mobile_sticky">' +
-            '  <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
-            '  <div class="jb-mobile-sticky-info">' +
-            '    <strong>' + escapeAttr(p.name) + '</strong>' +
-            '    <span>' + priceHtml(p) + '</span>' +
-            '  </div>' +
-            '  <span class="jb-cta-btn" style="padding:7px 11px;font-size:11.5px;">اطلب الآن</span>' +
-            '</a>';
-        bar.classList.add('jb-sticky-open');
-        var closeBtn = document.getElementById('jb-sticky-close');
-        if (closeBtn) {
-            closeBtn.addEventListener('click', function () {
-                bar.classList.remove('jb-sticky-open');
-                try { sessionStorage.setItem('jb_sticky_closed', '1'); } catch (e) {}
-            });
-        }
-    }
 });
 </script>
 

@@ -62,18 +62,13 @@ require __DIR__ . '/header.php';
 
     <?= render_adsense('home_top') ?>
 
-    <!-- HIGH-VISIBILITY FEATURED BANNER (UNDER HERO) -->
-    <div class="jb-featured jb-slot" data-jb-featured-slot="0" data-jb-placement="home_top_banner">
-      <div class="jb-skeleton-inline"></div>
-    </div>
-
     <!-- FEED -->
     <h1 class="feed-title">أحدث الأخبار</h1>
     <div class="feed">
       <?php
       $slotNum = 0;
       foreach ($feedPosts as $i => $p):
-          if ($i > 0 && $i % 4 === 0):
+          if ($i > 0 && $i % 10 === 0):
               $slotNum++;
               echo '<div class="jb-slot post-card sponsored" data-jb-slot="' . $slotNum . '" data-jb-placement="home_feed"><div class="jb-skeleton"></div></div>';
           endif;
@@ -121,7 +116,7 @@ require __DIR__ . '/header.php';
     <div class="sidebar-block">
       <p class="sidebar-title promo-title"><i data-lucide="sparkles"></i> عروض مميزة — JanaBio</p>
       <div id="jb-sidebar-promos">
-        <?php for ($i = 0; $i < 4; $i++): ?>
+        <?php for ($i = 0; $i < 2; $i++): ?>
           <div class="sb-promo jb-slot" data-jb-sidebar-slot="<?= $i ?>" data-jb-placement="sidebar"><div class="jb-skeleton" style="width:66px;height:66px;border-radius:8px;flex-shrink:0;"></div></div>
         <?php endfor; ?>
       </div>
