@@ -281,6 +281,8 @@ ob_start();
       <?php endforeach; ?>
     </div>
 
+    <?= function_exists('render_follow_channels_box') ? render_follow_channels_box() : '' ?>
+
     <?= render_adsense('article_bottom') ?>
 
     <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">

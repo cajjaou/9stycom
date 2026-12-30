@@ -416,6 +416,20 @@ function get_db(): PDO
             if (!$chkAff->fetch()) {
                 $pdo->prepare("INSERT IGNORE INTO settings (setting_key, setting_value) VALUES ('janabio_affiliate_code', 'JBDFAE3B')")->execute();
             }
+            $defaultChannels = [
+                'social_whatsapp'    => 'https://whatsapp.com/channel/0029VbBa5VYIiRoyyxjqNJ3I',
+                'social_telegram'    => 'https://t.me/9sty_news',
+                'social_google_news' => 'https://news.google.com/',
+            ];
+            $chkCh = $pdo->prepare("SELECT setting_value FROM settings WHERE setting_key = ? LIMIT 1");
+            $insCh = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            foreach ($defaultChannels as $ck => $cv) {
+                $chkCh->execute([$ck]);
+                $existingVal = $chkCh->fetchColumn();
+                if ($existingVal === false || trim((string) $existingVal) === '') {
+                    $insCh->execute([$ck, $cv]);
+                }
+            }
         } catch (PDOException $ex) {
         }
     }
@@ -660,5 +674,48 @@ function render_adsense(string $slotName): string
         <script>
              (adsbygoogle = window.adsbygoogle || []).push({});
         </script>
+    </div>';
+}
+
+function render_follow_channels_box(): string
+{
+    $wa = trim((string) get_setting('social_whatsapp', 'https://whatsapp.com/channel/0029VbBa5VYIiRoyyxjqNJ3I'));
+    $tg = trim((string) get_setting('social_telegram', ''));
+    $gn = trim((string) get_setting('social_google_news', ''));
+
+    if ($wa === '' && $tg === '' && $gn === '') {
+        return '';
+    }
+
+    $buttons = '';
+    if ($wa !== '') {
+        $buttons .= '<a href="' . htmlspecialchars($wa, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener nofollow" class="follow-ch-btn wa">'
+            . '<i class="fa-brands fa-whatsapp"></i>'
+            . '<span>متابعة على واتساب</span>'
+            . '</a>';
+    }
+    if ($tg !== '') {
+        $buttons .= '<a href="' . htmlspecialchars($tg, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener nofollow" class="follow-ch-btn tg">'
+            . '<i class="fa-brands fa-telegram"></i>'
+            . '<span>انضم على تيليغرام</span>'
+            . '</a>';
+    }
+    if ($gn !== '') {
+        $buttons .= '<a href="' . htmlspecialchars($gn, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener nofollow" class="follow-ch-btn gn">'
+            . '<i class="fa-brands fa-google"></i>'
+            . '<span>تابعنا على Google News</span>'
+            . '</a>';
+    }
+
+    return '
+    <div class="follow-channels-box" aria-label="تابعنا على قنواتنا">
+        <div class="follow-channels-head">
+            <span class="follow-channels-icon"><i data-lucide="bell-ring"></i></span>
+            <div>
+                <h3>تابعنا ليصلك الجديد أولاً بأول</h3>
+                <p>انضم لقنواتنا الرسمية وتوصّل بآخر أخبار المغرب فور نشرها.</p>
+            </div>
+        </div>
+        <div class="follow-channels-grid">' . $buttons . '</div>
     </div>';
 }

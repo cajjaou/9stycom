@@ -4276,8 +4276,9 @@ function renderSettings(container) {
                 <div class="form-group"><label>X / Twitter</label><input type="url" name="social_twitter" class="form-control" value="${escapeHTML(s.social_twitter || '')}"></div>
                 <div class="form-group"><label>Instagram</label><input type="url" name="social_instagram" class="form-control" value="${escapeHTML(s.social_instagram || '')}"></div>
                 <div class="form-group"><label>YouTube</label><input type="url" name="social_youtube" class="form-control" value="${escapeHTML(s.social_youtube || '')}"></div>
-                <div class="form-group"><label>Telegram</label><input type="url" name="social_telegram" class="form-control" value="${escapeHTML(s.social_telegram || '')}"></div>
-                <div class="form-group"><label>WhatsApp</label><input type="url" name="social_whatsapp" class="form-control" value="${escapeHTML(s.social_whatsapp || '')}"></div>
+                <div class="form-group"><label>Telegram (قناة تيليغرام أسفل المقالات)</label><input type="url" name="social_telegram" class="form-control" style="direction:ltr;" placeholder="https://t.me/9sty_news" value="${escapeHTML(s.social_telegram || '')}"></div>
+                <div class="form-group"><label>WhatsApp (قناة واتساب أسفل المقالات)</label><input type="url" name="social_whatsapp" class="form-control" style="direction:ltr;" placeholder="https://whatsapp.com/channel/..." value="${escapeHTML(s.social_whatsapp || '')}"></div>
+                <div class="form-group" style="grid-column:1/-1;"><label>Google News (رابط صفحة الموقع في أخبار Google)</label><input type="url" name="social_google_news" class="form-control" style="direction:ltr;" placeholder="https://news.google.com/publications/..." value="${escapeHTML(s.social_google_news || '')}"></div>
               </div>
             </div>
           </div>

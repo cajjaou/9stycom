@@ -297,6 +297,8 @@ require __DIR__ . '/header.php';
       <?php endforeach; ?>
     </div>
 
+    <?= render_follow_channels_box() ?>
+
     <?= render_adsense('article_bottom') ?>
 
     <?php if (!empty($relatedPosts)): ?>

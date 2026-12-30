@@ -1,0 +1,32 @@
+RewriteEngine On
+RewriteBase /
+
+# Clean promo links (e.g., /go/JBpidXXXXX)
+RewriteRule ^go/JBpid([a-zA-Z0-9_-]+)/?$ go/promo.php?hash=$1 [L,QSA]
+
+
+# Options bach tban rassail errors chwia (khtiyari, testih)
+# Options -MultiViews
+
+# Ila l fichier wla dossier li tlab l'user kayn b7alo (css, js, images,
+# go/promo.php, banners-api.php, robots.txt...) khaliه ymchi mabashra,
+# matmchich l router.
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# Homepage
+RewriteRule ^$ index.php [L]
+
+# Pagination dyal category: 9sty.com/slug/page/2
+RewriteRule ^([^/]+)/page/([0-9]+)/?$ index.php?slug=$1&page=$2 [L,QSA]
+
+# Kolchi akhor (slug wa7ed, bla / f nafs l ism) -> router.
+# Router (index.php) howa li ghadi y9arar wach slug howa dyal post
+# wla dyal category (chouf index.php).
+RewriteRule ^([^/]+)/?$ index.php?slug=$1 [L,QSA]
+
+# --- Sécurité: 7jeb l access mbacher l fichiers sensibles ---
+<FilesMatch "^db\.php$">
+    Require all denied
+</FilesMatch>
