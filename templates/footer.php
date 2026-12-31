@@ -94,7 +94,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 '    <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
                 '  </div>' +
                 '  <div class="jb-feat-body">' +
-                '    <div class="jb-feat-top"><span class="jb-feat-tag">★ ' + escapeAttr(badgeText) + '</span>' + saveBadge + '</div>' +
+                '    <div class="jb-feat-top"><span class="jb-feat-tag"><img src="assets/icons/star-fill.svg" alt="" width="12" height="12" style="margin-inline-end:4px;vertical-align:middle;"> ' + escapeAttr(badgeText) + '</span>' + saveBadge + '</div>' +
                 '    <h4>' + escapeAttr(p.name) + '</h4>' +
                 '    ' + priceBlock +
                 '  </div>' +
@@ -174,7 +174,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 '<a href="' + trackUrl(p.id, postId, placement) + '" target="_blank" rel="nofollow sponsored" data-product-id="' + escapeAttr(p.id) + '" data-placement="' + escapeAttr(placement) + '">' +
                 '  <img src="' + escapeAttr(p.image) + '" alt="' + escapeAttr(p.name) + '" loading="lazy" onerror="this.onerror=null; this.src=\'https://cdn.9sty.com/uploads/no-images-news.webp\';">' +
                 '  <div class="body">' +
-                '    <span class="tag">★ ' + escapeAttr(tagText) + '</span>' +
+                '    <span class="tag"><img src="assets/icons/star-fill.svg" alt="" width="12" height="12" style="margin-inline-end:4px;vertical-align:middle;"> ' + escapeAttr(tagText) + '</span>' +
                 '    <h4>' + escapeAttr(p.name) + '</h4>' +
                 '    ' + priceDisplay +
                 '  </div>' +

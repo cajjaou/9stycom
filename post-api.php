@@ -197,11 +197,11 @@ ob_start();
     <span class="cat" style="background:<?= category_color((int)$article['category_id']) ?>"><?= htmlspecialchars($article['category_name'] ?? 'عام') ?></span>
     <h1 class="art-title"><?= htmlspecialchars($article['title']) ?></h1>
     <div class="art-meta">
-      <span>📅 <?= time_ago($article['created_at']) ?></span>
-      <span>👁️ <?= number_format($article['views'] + 1) ?> مشاهدة</span>
-      <span>💬 <?= $commentsCount ?> تعليق</span>
+      <span><img src="assets/icons/calendar.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> <?= time_ago($article['created_at']) ?></span>
+      <span><img src="assets/icons/eye.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> <?= number_format($article['views'] + 1) ?> مشاهدة</span>
+      <span><img src="assets/icons/chat.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> <?= $commentsCount ?> تعليق</span>
       <?php if (!empty($article['short_code'])): ?>
-        <span class="art-shortcode" style="font-family:monospace; font-size:12px; font-weight:700; background:rgba(0,0,0,0.06); padding:2px 8px; border-radius:4px; color:var(--ink); letter-spacing:0.5px;">🏷️ <?= htmlspecialchars($article['short_code']) ?></span>
+        <span class="art-shortcode" style="font-family:monospace; font-size:12px; font-weight:700; background:rgba(0,0,0,0.06); padding:2px 8px; border-radius:4px; color:var(--ink); letter-spacing:0.5px;"><img src="assets/icons/tag.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> <?= htmlspecialchars($article['short_code']) ?></span>
       <?php endif; ?>
     </div>
 
@@ -287,7 +287,7 @@ ob_start();
 
     <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-        <span style="font-size:20px;">📩</span>
+        <span><img src="assets/icons/envelope.svg" alt="" width="20" height="20" style="vertical-align:middle;"></span>
         <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--ink);">اشترك في النشرة البريدية</h3>
       </div>
       <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);line-height:1.6;">
@@ -303,7 +303,7 @@ ob_start();
     </div>
 
     <div class="comments-section">
-      <p class="comments-title">💬 التعليقات (<span id="comments-count"><?= $commentsCount ?></span>)</p>
+      <p class="comments-title"><img src="assets/icons/chat.svg" alt="" width="16" height="16" style="vertical-align:middle;margin-inline-end:4px;"> التعليقات (<span id="comments-count"><?= $commentsCount ?></span>)</p>
       
       <form id="comment-form" action="/comment-api.php" method="POST" style="margin-bottom: 24px;">
         <input type="hidden" name="post_id" value="<?= $article['id'] ?>">

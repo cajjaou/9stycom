@@ -324,7 +324,7 @@ require __DIR__ . '/header.php';
 
     <div class="email-subscribe-box" style="margin:24px 0;padding:20px;border-radius:14px;background:var(--panel);border:1px solid var(--line);">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-        <span style="font-size:20px;">📩</span>
+        <span style="font-size:20px;"></span>
         <h3 style="margin:0;font-size:17px;font-weight:800;color:var(--ink);">اشترك في النشرة البريدية</h3>
       </div>
       <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);line-height:1.6;">
@@ -395,7 +395,7 @@ require __DIR__ . '/header.php';
     </style>
 
     <div class="comments-section">
-      <p class="comments-title">💬 التعليقات (<span id="comments-count"><?= $commentsCount ?></span>)</p>
+      <p class="comments-title"> التعليقات (<span id="comments-count"><?= $commentsCount ?></span>)</p>
       
       <form id="comment-form" action="/comment-api.php" method="POST" style="margin-bottom: 24px;padding: 5px;border-radius: 12px;background-color: #e4f1f0;">
         <input type="hidden" name="post_id" value="<?= $article['id'] ?>">
