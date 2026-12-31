@@ -430,17 +430,13 @@ function render_adsense(string $slotName): string
 
 function render_follow_channels_box(): string
 {
-    $wa = trim(
-        (string) get_setting('social_whatsapp', '')
-    );
+    $waOn = get_setting('social_whatsapp_enabled', '1') !== '0';
+    $tgOn = get_setting('social_telegram_enabled', '1') !== '0';
+    $gnOn = get_setting('social_google_news_enabled', '1') !== '0';
 
-    $tg = trim(
-        (string) get_setting('social_telegram', '')
-    );
-
-    $gn = trim(
-        (string) get_setting('social_google_news', '')
-    );
+    $wa = $waOn ? trim((string) get_setting('social_whatsapp', '')) : '';
+    $tg = $tgOn ? trim((string) get_setting('social_telegram', '')) : '';
+    $gn = $gnOn ? trim((string) get_setting('social_google_news', '')) : '';
 
     if ($wa === '' && $tg === '' && $gn === '') {
         return '';

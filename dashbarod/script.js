@@ -208,11 +208,36 @@ function navigateFromCurrentUrl() {
   return false;
 }
 
+function toggleSidebarGroup(btn) {
+  var section = btn ? btn.closest('.sidebar-section') : null;
+  if (!section) return;
+  var willOpen = !section.classList.contains('open');
+  document.querySelectorAll('.sidebar-section[data-group]').forEach(sec => {
+    if (sec !== section) sec.classList.remove('open');
+  });
+  section.classList.toggle('open', willOpen);
+}
+
+function syncActiveSidebarGroup(activeEl) {
+  document.querySelectorAll('.sidebar-section[data-group]').forEach(sec => {
+    sec.classList.remove('has-active');
+  });
+  if (!activeEl) return;
+  var parentGroup = activeEl.closest('.sidebar-section[data-group]');
+  if (parentGroup) {
+    document.querySelectorAll('.sidebar-section[data-group]').forEach(sec => {
+      if (sec !== parentGroup) sec.classList.remove('open');
+    });
+    parentGroup.classList.add('open', 'has-active');
+  }
+}
+
 function loadSection(name, pushUrl = true) {
   closeMobileMenu();
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-' + name);
   if (menu) menu.classList.add('active');
+  syncActiveSidebarGroup(menu);
 
   if (pushUrl && DASH_SECTION_PATHS[name]) {
     pushDashboardPath(DASH_SECTION_PATHS[name]);
@@ -2938,6 +2963,7 @@ function loadShortPostEditor(id, pushUrl = true) {
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-shortposts');
   if (menu) menu.classList.add('active');
+  syncActiveSidebarGroup(menu);
   if (pushUrl) {
     pushDashboardPath(id ? ('/dashbarod/posts/edit/' + id) : '/dashbarod/posts/create');
   }
@@ -4276,9 +4302,39 @@ function renderSettings(container) {
                 <div class="form-group"><label>X / Twitter</label><input type="url" name="social_twitter" class="form-control" value="${escapeHTML(s.social_twitter || '')}"></div>
                 <div class="form-group"><label>Instagram</label><input type="url" name="social_instagram" class="form-control" value="${escapeHTML(s.social_instagram || '')}"></div>
                 <div class="form-group"><label>YouTube</label><input type="url" name="social_youtube" class="form-control" value="${escapeHTML(s.social_youtube || '')}"></div>
-                <div class="form-group"><label>Telegram (قناة تيليغرام أسفل المقالات)</label><input type="url" name="social_telegram" class="form-control" style="direction:ltr;" placeholder="https://t.me/9sty_news" value="${escapeHTML(s.social_telegram || '')}"></div>
-                <div class="form-group"><label>WhatsApp (قناة واتساب أسفل المقالات)</label><input type="url" name="social_whatsapp" class="form-control" style="direction:ltr;" placeholder="https://whatsapp.com/channel/..." value="${escapeHTML(s.social_whatsapp || '')}"></div>
-                <div class="form-group" style="grid-column:1/-1;"><label>Google News (رابط صفحة الموقع في أخبار Google)</label><input type="url" name="social_google_news" class="form-control" style="direction:ltr;" placeholder="https://news.google.com/publications/..." value="${escapeHTML(s.social_google_news || '')}"></div>
+                <div class="form-group">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                    <label style="margin:0;">Telegram (قناة تيليغرام أسفل المقالات)</label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:12px;font-weight:700;">
+                      <input type="hidden" name="social_telegram_enabled" id="val-tg-enabled" value="${s.social_telegram_enabled === '0' ? '0' : '1'}">
+                      <input type="checkbox" ${s.social_telegram_enabled === '0' ? '' : 'checked'} onchange="document.getElementById('val-tg-enabled').value = this.checked ? '1' : '0'; this.nextElementSibling.textContent = this.checked ? 'ON' : 'OFF'; this.nextElementSibling.style.color = this.checked ? 'var(--success)' : 'var(--text-faint)';" style="width:15px;height:15px;accent-color:var(--success);cursor:pointer;">
+                      <span style="color:${s.social_telegram_enabled === '0' ? 'var(--text-faint)' : 'var(--success)'};">${s.social_telegram_enabled === '0' ? 'OFF' : 'ON'}</span>
+                    </label>
+                  </div>
+                  <input type="url" name="social_telegram" class="form-control" style="direction:ltr;" placeholder="https://t.me/9sty_news" value="${escapeHTML(s.social_telegram || '')}">
+                </div>
+                <div class="form-group">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                    <label style="margin:0;">WhatsApp (قناة واتساب أسفل المقالات)</label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:12px;font-weight:700;">
+                      <input type="hidden" name="social_whatsapp_enabled" id="val-wa-enabled" value="${s.social_whatsapp_enabled === '0' ? '0' : '1'}">
+                      <input type="checkbox" ${s.social_whatsapp_enabled === '0' ? '' : 'checked'} onchange="document.getElementById('val-wa-enabled').value = this.checked ? '1' : '0'; this.nextElementSibling.textContent = this.checked ? 'ON' : 'OFF'; this.nextElementSibling.style.color = this.checked ? 'var(--success)' : 'var(--text-faint)';" style="width:15px;height:15px;accent-color:var(--success);cursor:pointer;">
+                      <span style="color:${s.social_whatsapp_enabled === '0' ? 'var(--text-faint)' : 'var(--success)'};">${s.social_whatsapp_enabled === '0' ? 'OFF' : 'ON'}</span>
+                    </label>
+                  </div>
+                  <input type="url" name="social_whatsapp" class="form-control" style="direction:ltr;" placeholder="https://whatsapp.com/channel/..." value="${escapeHTML(s.social_whatsapp || '')}">
+                </div>
+                <div class="form-group" style="grid-column:1/-1;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                    <label style="margin:0;">Google News (رابط صفحة الموقع في أخبار Google)</label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:12px;font-weight:700;">
+                      <input type="hidden" name="social_google_news_enabled" id="val-gn-enabled" value="${s.social_google_news_enabled === '0' ? '0' : '1'}">
+                      <input type="checkbox" ${s.social_google_news_enabled === '0' ? '' : 'checked'} onchange="document.getElementById('val-gn-enabled').value = this.checked ? '1' : '0'; this.nextElementSibling.textContent = this.checked ? 'ON' : 'OFF'; this.nextElementSibling.style.color = this.checked ? 'var(--success)' : 'var(--text-faint)';" style="width:15px;height:15px;accent-color:var(--success);cursor:pointer;">
+                      <span style="color:${s.social_google_news_enabled === '0' ? 'var(--text-faint)' : 'var(--success)'};">${s.social_google_news_enabled === '0' ? 'OFF' : 'ON'}</span>
+                    </label>
+                  </div>
+                  <input type="url" name="social_google_news" class="form-control" style="direction:ltr;" placeholder="https://news.google.com/publications/..." value="${escapeHTML(s.social_google_news || '')}">
+                </div>
               </div>
             </div>
           </div>
@@ -5125,6 +5181,7 @@ function loadPostEditor(id, pushUrl = true) {
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   var menu = document.getElementById('menu-posts');
   if (menu) menu.classList.add('active');
+  syncActiveSidebarGroup(menu);
   if (pushUrl) {
     pushDashboardPath(id ? ('/dashbarod/news/edit/' + id) : '/dashbarod/news/create');
   }

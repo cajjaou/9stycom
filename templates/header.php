@@ -1254,8 +1254,8 @@ $todayArabic = $arDays[(int)$tzNow->format('w')] . ' ' . $tzNow->format('j') . '
     $tw = trim(get_setting('social_twitter', ''));
     $ig = trim(get_setting('social_instagram', ''));
     $yt = trim(get_setting('social_youtube', ''));
-    $tg = trim(get_setting('social_telegram', ''));
-    $wa = trim(get_setting('social_whatsapp', ''));
+    $tg = (get_setting('social_telegram_enabled', '1') !== '0') ? trim(get_setting('social_telegram', '')) : '';
+    $wa = (get_setting('social_whatsapp_enabled', '1') !== '0') ? trim(get_setting('social_whatsapp', '')) : '';
     $hasSocials = !empty($fb) || !empty($tw) || !empty($ig) || !empty($yt) || !empty($tg) || !empty($wa);
     ?>
     <?php if ($hasSocials): ?>
