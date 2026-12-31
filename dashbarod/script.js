@@ -1923,7 +1923,7 @@ function loadAnalyticsBannersTab() {
             <td style="font-weight:800; color:#059669; font-size:15px;">${Number(b.period_clicks || 0).toLocaleString('en')}</td>
             <td>${Number(b.period_unique_ips || 0).toLocaleString('en')}</td>
             <td style="font-weight:700; color:var(--brand-600);">${Number(b.total_clicks || 0).toLocaleString('en')}</td>
-            <td style="font-size:12px; color:var(--text-muted);"><img src="assets/icons/phone.svg" alt="" width="12" height="12" style="vertical-align:middle;"> ${Number(b.mobile_clicks || 0)} | <img src="assets/icons/monitor.svg" alt="" width="12" height="12" style="vertical-align:middle;"> ${Number(b.desktop_clicks || 0)}</td>
+            <td style="font-size:12px; color:var(--text-muted);"><i class="fa-solid fa-phone" style="font-size:12px;vertical-align:middle;"></i> ${Number(b.mobile_clicks || 0)} | <i class="fa-solid fa-desktop" style="font-size:12px;vertical-align:middle;"></i> ${Number(b.desktop_clicks || 0)}</td>
             <td style="font-size:12px; color:var(--text-muted); direction:ltr; text-align:right;">${escapeHTML((b.last_click || '—').substring(0, 16))}</td>
             <td>
               <button class="btn btn-secondary" style="padding:4px 10px; font-size:11.5px;" onclick="analyticsState.adsSourceFilter='${escapeJS(b.id)}'; analyticsState.bannersSubTab='clicks'; loadAnalyticsAdsTable(1);">
@@ -3947,7 +3947,7 @@ function renderBanners(container) {
             <div>
               <h2>البنرات المخصصة <span style="color:var(--text-muted);font-size:13px;">(${(data.banners || []).length})</span></h2>
               <div style="font-size:12px; color:var(--text-muted); margin-top:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span><img src="assets/icons/link.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> رابط أفلييت JanaBio المفعّل:</span>
+                <span><i class="fa-solid fa-link" style="font-size:14px;vertical-align:middle;"></i> رابط أفلييت JanaBio المفعّل:</span>
                 <code style="background:var(--brand-50); color:var(--brand-600); padding:2px 8px; border-radius:6px; font-weight:700; direction:ltr;">${escapeHTML(affUrl)}</code>
                 <a href="javascript:void(0)" onclick="settingsActiveTab='apis'; loadSection('settings');" style="font-size:11.5px; color:var(--info); text-decoration:underline;">تغيير الكود</a>
               </div>
@@ -4441,11 +4441,11 @@ function renderSettings(container) {
               <h3 class="settings-section-title"><i data-lucide="bar-chart-3"></i> أكواد التتبع والإعلانات الخارجية</h3>
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
                 <div class="form-group">
-                  <label><img src="assets/icons/bar-chart-steps.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> Google Analytics (ID أو كود)</label>
+                  <label><i class="fa-solid fa-chart-column" style="font-size:14px;vertical-align:middle;"></i> Google Analytics (ID أو كود)</label>
                   <input type="text" name="google_analytics_id" class="form-control" value="${escapeHTML(s.google_analytics_id || '')}" placeholder="G-XXXXX">
                 </div>
                 <div class="form-group">
-                  <label><img src="assets/icons/bullseye.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> Facebook Pixel (ID أو كود)</label>
+                  <label><i class="fa-solid fa-bullseye" style="font-size:14px;vertical-align:middle;"></i> Facebook Pixel (ID أو كود)</label>
                   <input type="text" name="facebook_pixel_id" class="form-control" value="${escapeHTML(s.facebook_pixel_id || '')}" placeholder="1234567890">
                 </div>
                 <div class="form-group" style="grid-column:1/-1;">
@@ -4503,12 +4503,12 @@ function checkResendStatus() {
         box.style.borderColor = '#99f6e4';
         box.style.background = '#f0fdfa';
         txt.style.color = '#0f766e';
-        txt.innerHTML = '<img src="assets/icons/check-circle.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> ' + escapeHTML(d.message || 'Resend API يعمل بنجاح');
+        txt.innerHTML = '<i class="fa-solid fa-circle-check" style="font-size:14px;vertical-align:middle;"></i> ' + escapeHTML(d.message || 'Resend API يعمل بنجاح');
       } else {
         box.style.borderColor = '#fecaca';
         box.style.background = '#fef2f2';
         txt.style.color = '#b91c1c';
-        txt.innerHTML = '<img src="assets/icons/exclamation-triangle.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> ' + escapeHTML(d.message || 'Resend API غير جاهز');
+        txt.innerHTML = '<i class="fa-solid fa-triangle-exclamation" style="font-size:14px;vertical-align:middle;"></i> ' + escapeHTML(d.message || 'Resend API غير جاهز');
       }
     })
     .catch(() => {
@@ -4660,15 +4660,15 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
           return '<span style="color:var(--text-faint); font-size:12px;">— لم يُرسل بعد</span>';
         }
         if (ds === 'delivered') {
-          return '<span class="badge published" title="تم التوصيل عبر Resend"><img src="assets/icons/check-circle.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> تم التوصيل</span>';
+          return '<span class="badge published" title="تم التوصيل عبر Resend"><i class="fa-solid fa-circle-check" style="font-size:12px;vertical-align:middle;"></i> تم التوصيل</span>';
         }
         if (ds === 'sent') {
-          return '<span class="badge" style="background:#dbeafe;color:#1d4ed8;" title="تم الإرسال إلى Resend"><img src="assets/icons/upload.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> مُرسل</span>';
+          return '<span class="badge" style="background:#dbeafe;color:#1d4ed8;" title="تم الإرسال إلى Resend"><i class="fa-solid fa-upload" style="font-size:12px;vertical-align:middle;"></i> مُرسل</span>';
         }
         if (ds === 'delivery_delayed') {
-          return '<span class="badge draft" title="تأخير مؤقت في التسليم"><img src="assets/icons/hourglass.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> متأخر</span>';
+          return '<span class="badge draft" title="تأخير مؤقت في التسليم"><i class="fa-solid fa-hourglass" style="font-size:12px;vertical-align:middle;"></i> متأخر</span>';
         }
-        return `<span class="badge" style="background:#fee2e2;color:#b91c1c;" title="${err || escapeHTML(ds)}"><img src="assets/icons/x-circle.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> فشل (${escapeHTML(ds)})</span>${err ? `<div style="font-size:10.5px;color:#b91c1c;margin-top:3px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${err}">${err}</div>` : ''}`;
+        return `<span class="badge" style="background:#fee2e2;color:#b91c1c;" title="${err || escapeHTML(ds)}"><i class="fa-solid fa-circle-xmark" style="font-size:12px;vertical-align:middle;"></i> فشل (${escapeHTML(ds)})</span>${err ? `<div style="font-size:10.5px;color:#b91c1c;margin-top:3px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${err}">${err}</div>` : ''}`;
       };
 
       let rows = '';
@@ -4704,8 +4704,8 @@ function renderSubscribers(container, page = 1, keepSearchFocus = false) {
         </div>
         <div class="card" style="margin-bottom:16px;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
           <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:13.5px;">
-            <span><img src="assets/icons/bar-chart-steps.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> <strong>الحصة اليومية:</strong> ${Number(q.sent_today)} / ${Number(q.limit)} <span style="color:var(--text-muted);">(المتبقي اليوم: <strong>${Number(q.remaining)}</strong>)</span></span>
-            <span><img src="assets/icons/hourglass.svg" alt="" width="14" height="14" style="vertical-align:middle;margin-inline-end:4px;"> <strong>في قائمة الانتظار:</strong> <strong style="color:${q.pending > 0 ? '#d97706' : '#059669'};">${Number(q.pending)}</strong> بريد</span>
+            <span><i class="fa-solid fa-chart-column" style="font-size:14px;vertical-align:middle;"></i> <strong>الحصة اليومية:</strong> ${Number(q.sent_today)} / ${Number(q.limit)} <span style="color:var(--text-muted);">(المتبقي اليوم: <strong>${Number(q.remaining)}</strong>)</span></span>
+            <span><i class="fa-solid fa-hourglass" style="font-size:14px;vertical-align:middle;"></i> <strong>في قائمة الانتظار:</strong> <strong style="color:${q.pending > 0 ? '#d97706' : '#059669'};">${Number(q.pending)}</strong> بريد</span>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             ${q.pending > 0 ? `<button type="button" class="btn" onclick="processEmailQueue(this, ${page})"><i data-lucide="send"></i> إرسال الدفعة التالية (${Math.min(q.pending, q.remaining)})</button>` : ''}

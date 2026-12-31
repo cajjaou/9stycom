@@ -768,7 +768,7 @@ $spamHash = hash('sha256', ($num1 + $num2) . '|' . $spamTime . '|9sty_comment_an
       '<div class="reel-gradient"></div>' +
       '<div class="reel-content">' +
         '<div class="reel-meta-row" style="padding-left:0;">' +
-          '<span class="reel-ad-badge"><img src="assets/icons/star-fill.svg" alt="" width="12" height="12" style="vertical-align:middle;margin-inline-end:4px;"> ' + esc(badgeLabel) + '</span>' +
+          '<span class="reel-ad-badge"><i class="fa-solid fa-star" style="font-size:12px;vertical-align:middle;"></i> ' + esc(badgeLabel) + '</span>' +
           discHtml +
         '</div>' +
         '<h2 class="reel-title" style="padding-left:0;">' + esc(product.name) + '</h2>' +

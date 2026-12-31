@@ -1149,7 +1149,7 @@ if (!empty($ads)) {
 function copyShareLink(link, btn) {
     navigator.clipboard.writeText(link).then(function() {
         var oldHtml = btn.innerHTML;
-        btn.innerHTML = '<img src="assets/icons/check.svg" alt="copied" width="12" height="12" style="filter: brightness(0) invert(1);">';
+        btn.innerHTML = '<i class="fa-solid fa-check" style="font-size:12px;vertical-align:middle;color:#fff;"></i>';
         var oldBg = btn.style.background;
         btn.style.background = '#25D366';
         setTimeout(function() {
@@ -1165,7 +1165,7 @@ function copyShareLink(link, btn) {
         document.body.removeChild(dummy);
         
         var oldHtml = btn.innerHTML;
-        btn.innerHTML = '<img src="assets/icons/check.svg" alt="copied" width="12" height="12" style="filter: brightness(0) invert(1);">';
+        btn.innerHTML = '<i class="fa-solid fa-check" style="font-size:12px;vertical-align:middle;color:#fff;"></i>';
         var oldBg = btn.style.background;
         btn.style.background = '#25D366';
         setTimeout(function() {
@@ -1263,38 +1263,38 @@ $todayArabic = $arDays[(int)$tzNow->format('w')] . ' ' . $tzNow->format('j') . '
         <span class="social-label">تابعنا:</span>
         <?php if (!empty($fb)): ?>
           <a href="<?= htmlspecialchars($fb) ?>" target="_blank" rel="noopener" title="فيسبوك" class="top-social-btn fb">
-            <img src="assets/icons/facebook.svg" alt="فيسبوك" width="16" height="16">
+            <i class="fa-brands fa-facebook-f" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
         <?php if (!empty($tw)): ?>
           <a href="<?= htmlspecialchars($tw) ?>" target="_blank" rel="noopener" title="تويتر / X" class="top-social-btn tw">
-            <img src="assets/icons/twitter.svg" alt="تويتر" width="16" height="16">
+            <i class="fa-brands fa-twitter" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
         <?php if (!empty($ig)): ?>
           <a href="<?= htmlspecialchars($ig) ?>" target="_blank" rel="noopener" title="انستغرام" class="top-social-btn ig">
-            <img src="assets/icons/instagram.svg" alt="انستغرام" width="16" height="16">
+            <i class="fa-brands fa-instagram" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
         <?php if (!empty($yt)): ?>
           <a href="<?= htmlspecialchars($yt) ?>" target="_blank" rel="noopener" title="يوتيوب" class="top-social-btn yt">
-            <img src="assets/icons/youtube.svg" alt="يوتيوب" width="16" height="16">
+            <i class="fa-brands fa-youtube" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
         <?php if (!empty($tg)): ?>
           <a href="<?= htmlspecialchars($tg) ?>" target="_blank" rel="noopener" title="تلغرام" class="top-social-btn tg">
-            <img src="assets/icons/telegram.svg" alt="تلغرام" width="16" height="16">
+            <i class="fa-brands fa-telegram" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
         <?php if (!empty($wa)): ?>
           <a href="<?= htmlspecialchars($wa) ?>" target="_blank" rel="noopener" title="واتساب" class="top-social-btn wa">
-            <img src="assets/icons/whatsapp.svg" alt="واتساب" width="16" height="16">
+            <i class="fa-brands fa-whatsapp" style="font-size:16px;vertical-align:middle;"></i>
           </a>
         <?php endif; ?>
       </div>
     <?php endif; ?>
     <button id="theme-toggle" style="background:none; border:none; color:inherit; cursor:pointer; font-family:inherit; font-size:12px; display:flex; align-items:center; gap:6px; padding:0; outline:none;">
-        <span id="theme-toggle-icon" style="display:inline-flex;align-items:center;"><img src="assets/icons/moon.svg" alt="moon" width="16" height="16"></span> <span id="theme-toggle-text">الوضع الداكن</span>
+        <span id="theme-toggle-icon" style="display:inline-flex;align-items:center;"><i class="fa-solid fa-moon" style="font-size:16px;vertical-align:middle;"></i></span> <span id="theme-toggle-text">الوضع الداكن</span>
     </button>
   </div>
   </div>

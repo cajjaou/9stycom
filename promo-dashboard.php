@@ -78,7 +78,7 @@ $recent = $pdo->query("
 </head>
 <body>
 
-<h1>📊 Dashboard — Clicks على بانرات JanaBio</h1>
+<h1><i class="fa-solid fa-chart-column" style="font-size:22px;vertical-align:middle;margin-inline-end:8px;"></i> Dashboard — Clicks على بانرات JanaBio</h1>
 
 <div class="stats">
   <div class="stat-card"><div class="num"><?= number_format($totalClicks) ?></div><div class="label">مجموع الكليكات</div></div>

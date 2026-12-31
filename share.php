@@ -47,7 +47,7 @@ if ($post) {
 }
 
 if ($target_url) {
-    // 🔹 تحديث المشاهدات والتتبع للبشر فقط (البوتات يتم تصفيتها عبر bot-guard.php)
+    // تحديث المشاهدات والتتبع للبشر فقط (البوتات يتم تصفيتها عبر bot-guard.php)
     if (!empty($guard['is_human'])) {
         if ($is_post) {
             // Note: templates/post.php increments news_posts.views on redirect landing;
@@ -57,12 +57,12 @@ if ($target_url) {
             $stmt_upd->execute([$short_code]);
         }
 
-        // 🔹 جمع معلومات الزائر
+        // جمع معلومات الزائر
         $ip         = bot_guard_client_ip();
         $user_agent = substr($_SERVER['HTTP_USER_AGENT'] ?? '', 0, 500);
         $referer    = substr($_SERVER['HTTP_REFERER'] ?? '', 0, 500);
 
-        // 🔹 جلب معلومات الدولة والمدينة بطريقة آمنة وسريعة
+        // جلب معلومات الدولة والمدينة بطريقة آمنة وسريعة
         $country = bot_guard_resolve_country_from_headers() ?? '';
         $city    = '';
         if ($country === '' && !empty($ip) && $ip !== '127.0.0.1' && $ip !== '::1' && $ip !== '0.0.0.0') {
@@ -77,7 +77,7 @@ if ($target_url) {
             }
         }
 
-        // 🔹 حفظ البيانات في جدول التتبع + تحديث عداد المشاركات (si)
+        // حفظ البيانات في جدول التتبع + تحديث عداد المشاركات (si)
         if ($si_code !== '') {
             try {
                 $stmt_si_ins = $pdo->prepare("
@@ -117,7 +117,7 @@ if ($target_url) {
         }
     }
 
-    // 🔹 تحويل الزائر إلى الرابط المستهدف (مع إضافة كود أفلييت JanaBio لأي رابط تابع لها)
+    // تحويل الزائر إلى الرابط المستهدف (مع إضافة كود أفلييت JanaBio لأي رابط تابع لها)
     if (!$is_post && file_exists(__DIR__ . '/janabio-products.php')) {
         require_once __DIR__ . '/janabio-products.php';
         $target_url = janabio_append_affiliate_ref((string) $target_url);
