@@ -162,6 +162,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action']) 
 }
 
 $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
+
+// Logged-in admin profile (shown in the topbar)
+$adminUsername = $_SESSION['admin_username'] ?? 'Admin';
+$adminInitial  = mb_strtoupper(mb_substr($adminUsername, 0, 1));
+$adminRole     = (int) ($_SESSION['admin_role'] ?? 1);
+$adminRoleLabel = $adminRole === 1 ? 'مدير النظام' : 'مستخدم';
 ?>
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -455,9 +461,15 @@ $defaultFooterText = 'الموقع : ' . $siteDisplayUrl;
     <span>مولّد صور السوشيال ميديا</span>
     <span class="badge">1080×1350 • 4:5</span>
   </div>
-  <div style="display:flex;gap:8px;">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
     <a href="/dashbarod/posts">العودة للمنشورات القصيرة</a>
     <a href="/">عرض الموقع</a>
+    <div style="display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,0.12);" title="<?= htmlspecialchars($adminUsername) ?> • <?= htmlspecialchars($adminRoleLabel) ?>">
+      <span style="width:28px;height:28px;border-radius:50%;background:var(--yellow);color:var(--navy);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:900;"><?= htmlspecialchars($adminInitial) ?></span>
+      <span style="font-size:12px;font-weight:700;color:#fff;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><?= htmlspecialchars($adminUsername) ?></span>
+      <span style="font-size:10.5px;color:#d1ebf3;font-weight:600;"><?= htmlspecialchars($adminRoleLabel) ?></span>
+    </div>
+    <a href="/dashbarod/index.php?logout=1" style="background:rgba(239,68,68,0.18);color:#fecaca;">تسجيل الخروج</a>
   </div>
 </div>
 
