@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/common.php';
+require_once dirname(__DIR__) . '/bot-guard.php';
 require_once dirname(__DIR__) . '/janabio-products.php';
 require_once dirname(__DIR__) . '/email-helper.php';
 require_once dirname(__DIR__) . '/push-helper.php';
@@ -54,6 +55,9 @@ $baseUrl = mcp_base_url();
 $auth = mcp_authenticate_request($pdo);
 
 if ($auth === null) {
+    if (ob_get_length()) {
+        ob_clean();
+    }
     $allScopes = implode(' ', mcp_all_scope_keys());
     header('WWW-Authenticate: Bearer resource_metadata="' . $baseUrl . '/.well-known/oauth-protected-resource", scope="' . $allScopes . '"');
     http_response_code(401);
@@ -1208,7 +1212,8 @@ function mcp_handle_jsonrpc_message(PDO $pdo, array $auth, array $req): ?array
     switch ($method) {
         case 'initialize':
             $requestedVer = (string) ($params['protocolVersion'] ?? '2025-03-26');
-            $negotiatedVer = in_array($requestedVer, ['2024-11-05', '2025-03-26'], true) ? $requestedVer : '2025-03-26';
+            $supportedVers = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
+            $negotiatedVer = in_array($requestedVer, $supportedVers, true) ? $requestedVer : '2025-03-26';
             return [
                 'jsonrpc' => '2.0',
                 'id' => $id,
@@ -1426,6 +1431,9 @@ $rawInput = file_get_contents('php://input');
 $decoded = json_decode($rawInput ?: '', true);
 
 if (!is_array($decoded)) {
+    if (ob_get_length()) {
+        ob_clean();
+    }
     http_response_code(400);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
@@ -1448,6 +1456,9 @@ if ($isBatch) {
             }
         }
     }
+    if (ob_get_length()) {
+        ob_clean();
+    }
     if (empty($responses)) {
         http_response_code(202);
         exit;
@@ -1458,6 +1469,9 @@ if ($isBatch) {
 }
 
 $response = mcp_handle_jsonrpc_message($pdo, $auth, $decoded);
+if (ob_get_length()) {
+    ob_clean();
+}
 if ($response === null) {
     http_response_code(202);
     exit;

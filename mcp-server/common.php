@@ -5,6 +5,10 @@
 
 declare(strict_types=1);
 
+if (!ob_get_level()) {
+    ob_start();
+}
+
 if (!function_exists('app_debug_enabled') && file_exists(dirname(__DIR__) . '/errors.php')) {
     require_once dirname(__DIR__) . '/errors.php';
 }

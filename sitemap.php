@@ -62,4 +62,3 @@ foreach ($posts as $post) {
 }
 
 echo '</urlset>' . "\n";
-?>

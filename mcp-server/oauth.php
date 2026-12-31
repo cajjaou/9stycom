@@ -24,6 +24,9 @@ $baseUrl = mcp_base_url();
 
 function oauth_json(int $status, array $payload): void
 {
+    if (ob_get_length()) {
+        ob_clean();
+    }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -288,9 +291,11 @@ if ($endpoint === 'token') {
 
 // ==================== 5) OAUTH AUTHORIZATION & CONSENT SCREEN ====================
 if ($endpoint === 'authorize') {
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
     session_set_cookie_params([
         'httponly' => true,
-        'secure'   => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'secure'   => $isHttps,
         'samesite' => 'Lax',
         'path'     => '/',
     ]);
