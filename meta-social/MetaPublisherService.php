@@ -72,7 +72,13 @@ class MetaPublisherService
                 JOIN social_accounts a ON a.id = t.account_id
                 WHERE t.post_id = ?
             ";
-            if ($retryFailedOnly) {
+            if ($isCron && $retryFailedOnly) {
+                $targetSql .= " AND (
+                    t.status = 'pending'
+                    OR (t.status = 'processing' AND (t.next_retry_at IS NULL OR t.next_retry_at <= NOW()))
+                    OR (t.status = 'failed' AND t.attempts < " . self::MAX_ATTEMPTS . " AND t.next_retry_at IS NOT NULL AND t.next_retry_at <= NOW())
+                )";
+            } elseif ($retryFailedOnly) {
                 $targetSql .= " AND t.status IN ('failed', 'processing', 'pending')";
             } else {
                 $targetSql .= " AND t.status != 'published'";
