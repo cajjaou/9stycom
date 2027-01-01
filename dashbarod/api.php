@@ -5555,6 +5555,47 @@ case 'empty_trash':
             echo json_encode(['success' => true, 'message' => 'تم حذف المنشور من لوحة التحكم (لم يُحذف من فيسبوك أو إنستغرام).']);
             break;
 
+        case 'social_publish_post':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/MetaPublisherService.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = (int) ($_POST['id'] ?? 0);
+            $retryOnly = !empty($_POST['retry_failed_only']);
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف المنشور غير صالح.']);
+                break;
+            }
+            $svc = new MetaPublisherService($pdo);
+            $res = $svc->publishPost($id, $retryOnly, false);
+            echo json_encode([
+                'success' => !empty($res['ok']),
+                'status'  => $res['status'] ?? null,
+                'results' => $res['results'] ?? [],
+                'message' => $res['message'] ?? 'اكتملت عملية النشر.',
+            ]);
+            break;
+
+        case 'social_retry_comment':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/MetaPublisherService.php';
+            meta_social_ensure_tables($pdo);
+
+            $targetId = (int) ($_POST['target_id'] ?? 0);
+            if ($targetId <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف الهدف غير صالح.']);
+                break;
+            }
+            $svc = new MetaPublisherService($pdo);
+            $res = $svc->retryTargetComment($targetId);
+            echo json_encode([
+                'success' => !empty($res['ok']),
+                'message' => $res['message'] ?? 'تمت محاولة إرسال التعليق الأول.',
+            ]);
+            break;
+
         default:
             echo json_encode(['success' => false, 'message' => 'الطلب غير معروف.']);
             break;
