@@ -77,6 +77,10 @@ if (isset($_GET['logout'])) {
 }
 
 $is_logged = isset($_SESSION['admin_logged']);
+if ($is_logged && empty($_SESSION['csrf_token'])) {
+  $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
+$csrf_token = (string) ($_SESSION['csrf_token'] ?? '');
 $admin_username = $_SESSION['admin_username'] ?? 'Admin';
 $admin_initial = mb_strtoupper(mb_substr($admin_username, 0, 1));
 
@@ -89,6 +93,7 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
 <head>
   <base href="/dashbarod/">
   <meta charset="UTF-8">
+  <meta name="csrf-token" content="<?= htmlspecialchars($csrf_token, ENT_QUOTES, 'UTF-8') ?>">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>لوحة التحكم | أخبار المغرب</title>
   <link rel="icon" type="image/svg+xml" href="https://cdn.9sty.com/uploads/logo_akhbaralmghrib.svg">

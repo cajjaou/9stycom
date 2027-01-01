@@ -27,6 +27,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' || strpos($action, 'analytics_') === 0 
     session_write_close();
 }
 
+function require_valid_csrf(): void
+{
+    $sessionToken = (string) ($_SESSION['csrf_token'] ?? '');
+    $incoming = (string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['_csrf'] ?? ''));
+    if ($sessionToken === '' || $incoming === '' || !hash_equals($sessionToken, $incoming)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'رمز الحماية (CSRF) غير صالح. أعد تحميل الصفحة وحاول مجدداً.']);
+        exit;
+    }
+}
+
 // Helper: Validate and normalize date string (Y-m-d)
 function validate_date_ymd(?string $date): ?string
 {
@@ -4659,6 +4670,427 @@ case 'empty_trash':
             }
             $pdo->prepare("UPDATE mcp_oauth_tokens SET revoked_at = NOW() WHERE id = ?")->execute([$id]);
             echo json_encode(['success' => true, 'message' => 'تم إلغاء صلاحية اتصال الذكاء الاصطناعي بنجاح.']);
+            break;
+
+        // ================= META ACCOUNTS (PHASE 1) =================
+        case 'meta_get_config':
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            meta_social_ensure_tables($pdo);
+
+            $appId = trim((string) get_setting('meta_app_id', ''));
+            $appSecretDec = MetaSocialCrypto::decrypt((string) get_setting('meta_app_secret_enc', ''));
+            $userTokenDec = MetaSocialCrypto::decrypt((string) get_setting('meta_user_token_enc', ''));
+            $userTokenExpires = trim((string) get_setting('meta_user_token_expires_at', ''));
+            $graphVer = trim((string) get_setting('meta_graph_version', 'v27.0')) ?: 'v27.0';
+
+            $rows = $pdo->query("
+                SELECT id, page_id, page_name, page_picture, ig_user_id, ig_username, ig_picture,
+                       token_expires_at, token_status, token_error, is_enabled, disconnected_at, last_tested_at, created_at
+                FROM social_accounts
+                WHERE disconnected_at IS NULL
+                ORDER BY id DESC
+            ")->fetchAll();
+
+            $nowTs = time();
+            foreach ($rows as &$acc) {
+                $status = (string) ($acc['token_status'] ?? 'valid');
+                $expStr = $acc['token_expires_at'] ?? null;
+                $daysLeft = null;
+                if ($expStr) {
+                    $expTs = strtotime((string) $expStr);
+                    if ($expTs !== false) {
+                        $daysLeft = (int) floor(($expTs - $nowTs) / 86400);
+                        if ($expTs <= $nowTs) {
+                            $status = 'expired';
+                        } elseif ($daysLeft <= 7 && $status === 'valid') {
+                            $status = 'expiring';
+                        }
+                    }
+                }
+                $acc['computed_health'] = $status;
+                $acc['days_until_expiry'] = $daysLeft;
+            }
+            unset($acc);
+
+            echo json_encode([
+                'success' => true,
+                'config' => [
+                    'app_id' => $appId,
+                    'has_app_secret' => $appSecretDec !== '',
+                    'app_secret_masked' => MetaSocialCrypto::mask($appSecretDec),
+                    'has_user_token' => $userTokenDec !== '',
+                    'user_token_masked' => MetaSocialCrypto::mask($userTokenDec),
+                    'user_token_expires_at' => $userTokenExpires,
+                    'graph_version' => $graphVer,
+                ],
+                'accounts' => $rows,
+            ]);
+            break;
+
+        case 'meta_save_credentials':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            meta_social_ensure_tables($pdo);
+
+            $appId = trim((string) ($_POST['meta_app_id'] ?? ''));
+            $appSecret = trim((string) ($_POST['meta_app_secret'] ?? ''));
+            $userToken = trim((string) ($_POST['meta_user_token'] ?? ''));
+            $graphVer = trim((string) ($_POST['meta_graph_version'] ?? 'v27.0'));
+            if (!preg_match('/^v\d+\.\d+$/', $graphVer)) {
+                $graphVer = 'v27.0';
+            }
+
+            if ($appId !== '') {
+                save_setting('meta_app_id', $appId);
+            }
+            if ($appSecret !== '') {
+                save_setting('meta_app_secret_enc', MetaSocialCrypto::encrypt($appSecret));
+            }
+            if ($userToken !== '') {
+                save_setting('meta_user_token_enc', MetaSocialCrypto::encrypt($userToken));
+            }
+            save_setting('meta_graph_version', $graphVer);
+
+            echo json_encode(['success' => true, 'message' => 'تم حفظ بيانات تطبيق Meta مشفّرة بنجاح.']);
+            break;
+
+        case 'meta_discover_accounts':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            require_once __DIR__ . '/../meta-social/MetaGraphClient.php';
+            meta_social_ensure_tables($pdo);
+
+            $appId = trim((string) ($_POST['meta_app_id'] ?? ''));
+            if ($appId === '') {
+                $appId = trim((string) get_setting('meta_app_id', ''));
+            } else {
+                save_setting('meta_app_id', $appId);
+            }
+
+            $appSecret = trim((string) ($_POST['meta_app_secret'] ?? ''));
+            if ($appSecret === '') {
+                $appSecret = MetaSocialCrypto::decrypt((string) get_setting('meta_app_secret_enc', ''));
+            } else {
+                save_setting('meta_app_secret_enc', MetaSocialCrypto::encrypt($appSecret));
+            }
+
+            $userToken = trim((string) ($_POST['meta_user_token'] ?? ''));
+            if ($userToken === '') {
+                $userToken = MetaSocialCrypto::decrypt((string) get_setting('meta_user_token_enc', ''));
+            }
+
+            if ($appId === '' || $appSecret === '' || $userToken === '') {
+                echo json_encode(['success' => false, 'message' => 'يرجى إدخال App ID وApp Secret وUser Access Token قبل اكتشاف الحسابات.']);
+                break;
+            }
+
+            $client = new MetaGraphClient($pdo);
+
+            // 1) Exchange for long-lived user token (~60 days)
+            $ex = $client->exchangeLongLivedUserToken($appId, $appSecret, $userToken);
+            $effectiveToken = $userToken;
+            $userExpiresAt = null;
+            if ($ex['ok'] && !empty($ex['data']['access_token'])) {
+                $effectiveToken = (string) $ex['data']['access_token'];
+                if (!empty($ex['data']['expires_in'])) {
+                    $userExpiresAt = gmdate('Y-m-d H:i:s', time() + (int) $ex['data']['expires_in']);
+                }
+            } elseif (!$ex['ok'] && ($ex['error_code'] ?? 0) === 190) {
+                echo json_encode(['success' => false, 'message' => $ex['friendly_error']]);
+                break;
+            }
+
+            // Save encrypted long-lived user token
+            save_setting('meta_user_token_enc', MetaSocialCrypto::encrypt($effectiveToken));
+
+            // 2) Inspect token permissions & expiry via /debug_token
+            $missingPerms = [];
+            $dbg = $client->debugToken($appId, $appSecret, $effectiveToken);
+            if ($dbg['ok'] && !empty($dbg['data']['data'])) {
+                $dData = $dbg['data']['data'];
+                if (empty($dData['is_valid'])) {
+                    echo json_encode(['success' => false, 'message' => 'رمز الوصول (Access Token) غير صالح أو منتهي الصلاحية.']);
+                    break;
+                }
+                if (!empty($dData['expires_at']) && (int) $dData['expires_at'] > 0) {
+                    $userExpiresAt = gmdate('Y-m-d H:i:s', (int) $dData['expires_at']);
+                }
+                $grantedScopes = is_array($dData['scopes'] ?? null) ? $dData['scopes'] : [];
+                $recommended = ['pages_show_list', 'pages_manage_posts', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish', 'instagram_manage_comments'];
+                foreach ($recommended as $reqScope) {
+                    if (!in_array($reqScope, $grantedScopes, true)) {
+                        $missingPerms[] = $reqScope;
+                    }
+                }
+            }
+            if ($userExpiresAt !== null) {
+                save_setting('meta_user_token_expires_at', $userExpiresAt);
+            }
+
+            // 3) Discover Pages + linked Instagram Business profiles (paginated)
+            $disc = $client->discoverManagedPages($effectiveToken);
+            if (!$disc['ok']) {
+                echo json_encode(['success' => false, 'message' => $disc['error'] ?: 'فشل اكتشاف صفحات Meta.']);
+                break;
+            }
+
+            $existingIds = $pdo->query("SELECT page_id FROM social_accounts WHERE disconnected_at IS NULL")->fetchAll(PDO::FETCH_COLUMN) ?: [];
+            $sessionCache = [];
+            $uiPages = [];
+
+            foreach ($disc['pages'] as $pg) {
+                $pid = (string) $pg['page_id'];
+                $sessionCache[$pid] = $pg; // Kept server-side in session only; never send raw page tokens to JS
+                $uiPages[] = [
+                    'page_id'           => $pid,
+                    'page_name'         => $pg['page_name'],
+                    'page_picture'      => $pg['page_picture'],
+                    'ig_user_id'        => $pg['ig_user_id'],
+                    'ig_username'       => $pg['ig_username'],
+                    'ig_picture'        => $pg['ig_picture'],
+                    'already_connected' => in_array($pid, $existingIds, true),
+                ];
+            }
+            $_SESSION['meta_discovered_pages'] = $sessionCache;
+
+            echo json_encode([
+                'success'             => true,
+                'pages'               => $uiPages,
+                'user_token_expires'  => $userExpiresAt,
+                'missing_permissions' => $missingPerms,
+                'message'             => count($uiPages) > 0
+                    ? ('تم اكتشاف ' . count($uiPages) . ' صفحة بنجاح. اختر الصفحات التي تريد ربطها.')
+                    : 'لم يتم العثور على أي صفحات فيسبوك مرتبطة بهذا التوكن (تحقق من صلاحية pages_show_list).',
+            ]);
+            break;
+
+        case 'meta_connect_accounts':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            require_once __DIR__ . '/../meta-social/MetaGraphClient.php';
+            meta_social_ensure_tables($pdo);
+
+            $rawIds = $_POST['page_ids'] ?? '';
+            $selectedIds = is_array($rawIds) ? $rawIds : (json_decode((string) $rawIds, true) ?: explode(',', (string) $rawIds));
+            $selectedIds = array_values(array_unique(array_filter(array_map('trim', (array) $selectedIds))));
+            if (empty($selectedIds)) {
+                echo json_encode(['success' => false, 'message' => 'يرجى تحديد صفحة واحدة على الأقل للربط.']);
+                break;
+            }
+
+            $discovered = $_SESSION['meta_discovered_pages'] ?? [];
+            if (!is_array($discovered) || empty($discovered)) {
+                echo json_encode(['success' => false, 'message' => 'انتهت جلسة الاكتشاف. اضغط «اكتشاف الحسابات» مرة أخرى.']);
+                break;
+            }
+
+            $appId = trim((string) get_setting('meta_app_id', ''));
+            $appSecret = MetaSocialCrypto::decrypt((string) get_setting('meta_app_secret_enc', ''));
+            $client = new MetaGraphClient($pdo);
+
+            $upsert = $pdo->prepare("
+                INSERT INTO social_accounts
+                    (page_id, page_name, page_picture, ig_user_id, ig_username, ig_picture, access_token_enc, token_expires_at, token_status, token_error, is_enabled, disconnected_at, last_tested_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'valid', NULL, 1, NULL, NOW())
+                ON DUPLICATE KEY UPDATE
+                    page_name = VALUES(page_name),
+                    page_picture = VALUES(page_picture),
+                    ig_user_id = VALUES(ig_user_id),
+                    ig_username = VALUES(ig_username),
+                    ig_picture = VALUES(ig_picture),
+                    access_token_enc = VALUES(access_token_enc),
+                    token_expires_at = VALUES(token_expires_at),
+                    token_status = 'valid',
+                    token_error = NULL,
+                    is_enabled = 1,
+                    disconnected_at = NULL,
+                    last_tested_at = NOW()
+            ");
+
+            $connectedCount = 0;
+            foreach ($selectedIds as $pid) {
+                if (empty($discovered[$pid])) {
+                    continue;
+                }
+                $pg = $discovered[$pid];
+                $pageToken = (string) $pg['access_token'];
+                $expAt = null;
+                if ($appId !== '' && $appSecret !== '') {
+                    $dbg = $client->debugToken($appId, $appSecret, $pageToken);
+                    if ($dbg['ok'] && !empty($dbg['data']['data']['expires_at']) && (int) $dbg['data']['data']['expires_at'] > 0) {
+                        $expAt = gmdate('Y-m-d H:i:s', (int) $dbg['data']['data']['expires_at']);
+                    }
+                }
+                $upsert->execute([
+                    $pid,
+                    $pg['page_name'],
+                    $pg['page_picture'] ?: null,
+                    $pg['ig_user_id'] ?: null,
+                    $pg['ig_username'] ?: null,
+                    $pg['ig_picture'] ?: null,
+                    MetaSocialCrypto::encrypt($pageToken),
+                    $expAt,
+                ]);
+                $connectedCount++;
+            }
+
+            echo json_encode([
+                'success' => $connectedCount > 0,
+                'message' => $connectedCount > 0 ? ('تم ربط ' . $connectedCount . ' حساب(ات) بنجاح.') : 'لم يتم ربط أي حساب.',
+            ]);
+            break;
+
+        case 'meta_toggle_account':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $id = (int) ($_POST['id'] ?? 0);
+            $enabled = !empty($_POST['is_enabled']) ? 1 : 0;
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
+                break;
+            }
+            $pdo->prepare("UPDATE social_accounts SET is_enabled = ? WHERE id = ? AND disconnected_at IS NULL")->execute([$enabled, $id]);
+            echo json_encode(['success' => true, 'message' => $enabled ? 'تم تفعيل الحساب.' : 'تم تعطيل الحساب مؤقتاً.']);
+            break;
+
+        case 'meta_test_account':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            require_once __DIR__ . '/../meta-social/MetaGraphClient.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = (int) ($_POST['id'] ?? 0);
+            $st = $pdo->prepare("SELECT * FROM social_accounts WHERE id = ? AND disconnected_at IS NULL LIMIT 1");
+            $st->execute([$id]);
+            $acc = $st->fetch();
+            if (!$acc) {
+                echo json_encode(['success' => false, 'message' => 'الحساب غير موجود.']);
+                break;
+            }
+
+            $token = MetaSocialCrypto::decrypt((string) $acc['access_token_enc']);
+            if ($token === '') {
+                $pdo->prepare("UPDATE social_accounts SET token_status = 'expired', token_error = 'التوكن مفقود أو تالف', last_tested_at = NOW() WHERE id = ?")->execute([$id]);
+                echo json_encode(['success' => false, 'message' => 'تعذر فك تشفير توكن الصفحة. أعد اكتشاف وربط الصفحة.']);
+                break;
+            }
+
+            $client = new MetaGraphClient($pdo);
+            $res = $client->testPageConnection((string) $acc['page_id'], $token, $acc['ig_user_id'] ?: null, $id);
+
+            $expAt = $acc['token_expires_at'];
+            $appId = trim((string) get_setting('meta_app_id', ''));
+            $appSecret = MetaSocialCrypto::decrypt((string) get_setting('meta_app_secret_enc', ''));
+            if ($appId !== '' && $appSecret !== '') {
+                $dbg = $client->debugToken($appId, $appSecret, $token);
+                if ($dbg['ok'] && isset($dbg['data']['data']['expires_at'])) {
+                    $expTs = (int) $dbg['data']['data']['expires_at'];
+                    $expAt = $expTs > 0 ? gmdate('Y-m-d H:i:s', $expTs) : null;
+                }
+            }
+
+            if ($res['ok']) {
+                $pdo->prepare("
+                    UPDATE social_accounts
+                    SET page_name = COALESCE(NULLIF(?, ''), page_name),
+                        page_picture = COALESCE(NULLIF(?, ''), page_picture),
+                        ig_user_id = ?,
+                        ig_username = ?,
+                        ig_picture = ?,
+                        token_expires_at = ?,
+                        token_status = 'valid',
+                        token_error = NULL,
+                        last_tested_at = NOW()
+                    WHERE id = ?
+                ")->execute([
+                    $res['page_name'],
+                    $res['page_picture'],
+                    $res['ig_user_id'],
+                    $res['ig_username'],
+                    $res['ig_picture'],
+                    $expAt,
+                    $id,
+                ]);
+                echo json_encode(['success' => true, 'message' => 'الاتصال يعمل بنجاح! تم التحقق من صلاحية التوكن والحساب.']);
+            } else {
+                $pdo->prepare("UPDATE social_accounts SET token_status = ?, token_error = ?, last_tested_at = NOW() WHERE id = ?")
+                    ->execute([$res['token_status'], substr((string) $res['error'], 0, 250), $id]);
+                echo json_encode(['success' => false, 'message' => $res['error'] ?: 'فشل اختبار الاتصال.']);
+            }
+            break;
+
+        case 'meta_refresh_account':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            require_once __DIR__ . '/../meta-social/MetaGraphClient.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = (int) ($_POST['id'] ?? 0);
+            $st = $pdo->prepare("SELECT * FROM social_accounts WHERE id = ? AND disconnected_at IS NULL LIMIT 1");
+            $st->execute([$id]);
+            $acc = $st->fetch();
+            if (!$acc) {
+                echo json_encode(['success' => false, 'message' => 'الحساب غير موجود.']);
+                break;
+            }
+            $userToken = MetaSocialCrypto::decrypt((string) get_setting('meta_user_token_enc', ''));
+            if ($userToken === '') {
+                echo json_encode(['success' => false, 'message' => 'لا يوجد User Access Token محفوظ. أعد إدخاله واكتشاف الحسابات.']);
+                break;
+            }
+            $client = new MetaGraphClient($pdo);
+            $disc = $client->discoverManagedPages($userToken);
+            if (!$disc['ok']) {
+                echo json_encode(['success' => false, 'message' => $disc['error'] ?: 'تعذر تحديث التوكن من Meta.']);
+                break;
+            }
+            $found = null;
+            foreach ($disc['pages'] as $pg) {
+                if ((string) $pg['page_id'] === (string) $acc['page_id']) {
+                    $found = $pg;
+                    break;
+                }
+            }
+            if (!$found) {
+                echo json_encode(['success' => false, 'message' => 'لم تعد هذه الصفحة متاحة ضمن التوكن الحالي.']);
+                break;
+            }
+            $pdo->prepare("
+                UPDATE social_accounts
+                SET page_name = ?, page_picture = ?, ig_user_id = ?, ig_username = ?, ig_picture = ?,
+                    access_token_enc = ?, token_status = 'valid', token_error = NULL, last_tested_at = NOW()
+                WHERE id = ?
+            ")->execute([
+                $found['page_name'],
+                $found['page_picture'] ?: null,
+                $found['ig_user_id'] ?: null,
+                $found['ig_username'] ?: null,
+                $found['ig_picture'] ?: null,
+                MetaSocialCrypto::encrypt((string) $found['access_token']),
+                $id,
+            ]);
+            echo json_encode(['success' => true, 'message' => 'تم تحديث بيانات وتوكن الصفحة بنجاح.']);
+            break;
+
+        case 'meta_disconnect_account':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $id = (int) ($_POST['id'] ?? 0);
+            if ($id <= 0) {
+                echo json_encode(['success' => false, 'message' => 'معرف غير صالح.']);
+                break;
+            }
+            // Keep row and post history intact; clear encrypted token & mark disconnected
+            $pdo->prepare("UPDATE social_accounts SET disconnected_at = NOW(), is_enabled = 0, access_token_enc = '' WHERE id = ?")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم فصل الحساب بنجاح مع الاحتفاظ بسجل المنشورات السابقة.']);
             break;
 
         default:

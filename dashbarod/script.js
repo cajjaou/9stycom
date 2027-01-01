@@ -4159,6 +4159,11 @@ function renderShortLinks(container, page = 1) {
 // ---------- Settings ----------
 var settingsActiveTab = 'site'; // 'site' | 'seo' | 'tracking' | 'apis' | 'appearance'
 
+function getCsrfToken() {
+  var m = document.querySelector('meta[name="csrf-token"]');
+  return m ? (m.getAttribute('content') || '') : '';
+}
+
 function switchSettingsTab(tab) {
   settingsActiveTab = tab;
   document.querySelectorAll('.settings-tab-btn').forEach(btn => {
@@ -4167,6 +4172,9 @@ function switchSettingsTab(tab) {
   document.querySelectorAll('.settings-tab-panel').forEach(panel => {
     panel.style.display = panel.dataset.tab === tab ? 'block' : 'none';
   });
+  var saveBar = document.getElementById('settings-main-save-bar');
+  if (saveBar) saveBar.style.display = (tab === 'meta') ? 'none' : 'flex';
+  if (tab === 'meta') loadMetaAccountsPanel();
 }
 
 function previewSettingsImage(input, previewId, fileNameId, urlInputName) {
@@ -4230,6 +4238,7 @@ function renderSettings(container) {
       { id: 'site', icon: 'globe', label: 'إعدادات الموقع واللوجو' },
       { id: 'seo', icon: 'search', label: 'إعدادات SEO والمشاركة' },
       { id: 'apis', icon: 'plug', label: 'إعدادات الـ APIs' },
+      { id: 'meta', icon: 'share-2', label: 'حسابات Meta' },
       { id: 'tracking', icon: 'bar-chart-3', label: 'أكواد التتبع والإعلانات' },
       { id: 'appearance', icon: 'palette', label: 'الألوان والمظهر' }
     ];
@@ -4532,7 +4541,14 @@ function renderSettings(container) {
             </div>
           </div>
 
-          <div style="margin-top:20px; display:flex; justify-content:flex-end; gap:10px; padding-top:16px; border-top:1px solid var(--border);">
+          <!-- ========== TAB 6: META ACCOUNTS (FACEBOOK & INSTAGRAM) ========== -->
+          <div class="settings-tab-panel" data-tab="meta" style="display:${activeTab === 'meta' ? 'block' : 'none'};">
+            <div id="meta-accounts-panel-root">
+              <div class="loader-shimmer" style="height:120px;"></div>
+            </div>
+          </div>
+
+          <div id="settings-main-save-bar" style="margin-top:20px; display:${activeTab === 'meta' ? 'none' : 'flex'}; justify-content:flex-end; gap:10px; padding-top:16px; border-top:1px solid var(--border);">
             <button type="submit" class="btn"><i data-lucide="save"></i> حفظ التغييرات</button>
           </div>
         </form>
@@ -4542,6 +4558,7 @@ function renderSettings(container) {
     bindColorPickers();
     checkResendStatus();
     loadMcpConnections();
+    if (activeTab === 'meta') loadMetaAccountsPanel();
   }).catch(() => {
     container.innerHTML = `<div class="error-msg">تعذّر جلب الإعدادات</div>`;
   });
@@ -4660,6 +4677,315 @@ function revokeMcpToken(id) {
     .then(d => {
       showToast(d.message || 'تم الإلغاء', d.success ? 'success' : 'error');
       loadMcpConnections();
+    })
+    .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+// ---------- Settings -> Meta Accounts (Phase 1) ----------
+function loadMetaAccountsPanel() {
+  const root = document.getElementById('meta-accounts-panel-root');
+  if (!root) return;
+  root.innerHTML = '<div class="loader-shimmer" style="height:120px;"></div>';
+
+  fetch('api.php?action=meta_get_config', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) {
+        root.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'تعذر تحميل إعدادات Meta')}</div>`;
+        return;
+      }
+      const cfg = data.config || {};
+      const accounts = data.accounts || [];
+
+      const healthBadge = (acc) => {
+        const h = acc.computed_health || acc.token_status || 'valid';
+        if (h === 'expired') return '<span class="badge" style="background:#fee2e2;color:#b91c1c;">منتهي الصلاحية</span>';
+        if (h === 'expiring') return `<span class="badge draft">ينتهي قريباً (${acc.days_until_expiry} يوم)</span>`;
+        if (h === 'error') return '<span class="badge" style="background:#fee2e2;color:#b91c1c;">خطأ في الاتصال</span>';
+        return '<span class="badge published">سليم</span>';
+      };
+
+      const accRows = accounts.map(acc => {
+        const pic = acc.page_picture
+          ? `<img src="${escapeHTML(acc.page_picture)}" alt="" style="width:42px;height:42px;border-radius:10px;object-fit:cover;border:1px solid var(--border);flex-shrink:0;">`
+          : `<div style="width:42px;height:42px;border-radius:10px;background:var(--surface-2);display:grid;place-items:center;color:var(--info);flex-shrink:0;"><i class="fa-brands fa-facebook-f"></i></div>`;
+        const igHtml = acc.ig_user_id
+          ? `<div style="display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--border);padding:3px 9px;border-radius:999px;font-size:12px;">
+               ${acc.ig_picture ? `<img src="${escapeHTML(acc.ig_picture)}" alt="" style="width:18px;height:18px;border-radius:50%;object-fit:cover;">` : '<i class="fa-brands fa-instagram" style="color:#E4405F;"></i>'}
+               <span style="direction:ltr;font-weight:700;">@${escapeHTML(acc.ig_username || acc.ig_user_id)}</span>
+             </div>`
+          : '<span style="color:var(--text-faint);font-size:12px;">غير مرتبط بحساب إنستغرام</span>';
+        const expText = acc.token_expires_at ? escapeHTML(acc.token_expires_at) : 'دائم (Page Token)';
+        const errLine = acc.token_error ? `<div style="color:#b91c1c;font-size:11.5px;margin-top:4px;">${escapeHTML(acc.token_error)}</div>` : '';
+
+        return `
+          <tr>
+            <td>
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${pic}
+                <div>
+                  <div style="font-weight:800;color:var(--text);">${escapeHTML(acc.page_name)}</div>
+                  <code style="font-size:11px;color:var(--text-faint);direction:ltr;">ID: ${escapeHTML(acc.page_id)}</code>
+                  ${errLine}
+                </div>
+              </div>
+            </td>
+            <td>${igHtml}</td>
+            <td>
+              <div>${healthBadge(acc)}</div>
+              <div style="font-size:11px;color:var(--text-faint);margin-top:3px;">الانتهاء: ${expText}</div>
+            </td>
+            <td>
+              <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;font-weight:700;">
+                <input type="checkbox" ${Number(acc.is_enabled) === 1 ? 'checked' : ''} onchange="metaToggleAccount(${Number(acc.id)}, this.checked)" style="width:16px;height:16px;accent-color:var(--success);cursor:pointer;">
+                <span>${Number(acc.is_enabled) === 1 ? 'مفعّل' : 'معطّل'}</span>
+              </label>
+            </td>
+            <td>
+              <div class="table-actions">
+                <button type="button" class="act-btn" onclick="metaTestAccount(${Number(acc.id)}, this)" title="اختبار الاتصال"><i data-lucide="activity"></i></button>
+                <button type="button" class="act-btn" onclick="metaRefreshAccount(${Number(acc.id)}, this)" title="تحديث التوكن والبيانات"><i data-lucide="refresh-cw"></i></button>
+                <button type="button" class="act-btn del" onclick="metaDisconnectAccount(${Number(acc.id)}, '${escapeJS(acc.page_name)}')" title="فصل الحساب"><i data-lucide="unlink"></i></button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+
+      root.innerHTML = `
+        <div class="settings-section-card">
+          <h3 class="settings-section-title"><i data-lucide="share-2"></i> حسابات Meta (Facebook &amp; Instagram)</h3>
+          <p style="font-size:12.5px; color:var(--text-muted); margin:0 0 16px; line-height:1.6;">
+            اربط صفحات فيسبوك وحسابات إنستغرام الاحترافية. اكتشف الصفحات تلقائياً باستخدام Meta Access Token. تُحفظ المفاتيح والتوكنات مشفّرة بالكامل ولا تُعرض بعد الحفظ.
+          </p>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px;">
+            <div class="form-group">
+              <label>Meta App ID</label>
+              <input type="text" id="meta-app-id" class="form-control" style="direction:ltr;" value="${escapeHTML(cfg.app_id || '')}" placeholder="123456789012345">
+            </div>
+            <div class="form-group">
+              <label>Graph API Version</label>
+              <input type="text" id="meta-graph-version" class="form-control" style="direction:ltr;" value="${escapeHTML(cfg.graph_version || 'v27.0')}" placeholder="v27.0">
+            </div>
+            <div class="form-group">
+              <label>App Secret ${cfg.has_app_secret ? `<span class="badge published" style="font-size:10px;margin-right:6px;">محفوظ (${escapeHTML(cfg.app_secret_masked)})</span>` : ''}</label>
+              <input type="password" id="meta-app-secret" class="form-control" style="direction:ltr;" autocomplete="new-password" placeholder="${cfg.has_app_secret ? 'اتركه فارغاً للإبقاء على المفتاح المحفوظ' : 'أدخل App Secret'}">
+            </div>
+            <div class="form-group">
+              <label>User Access Token ${cfg.has_user_token ? `<span class="badge published" style="font-size:10px;margin-right:6px;">محفوظ (${escapeHTML(cfg.user_token_masked)})</span>` : ''}</label>
+              <input type="password" id="meta-user-token" class="form-control" style="direction:ltr;" autocomplete="new-password" placeholder="${cfg.has_user_token ? 'اتركه فارغاً أو الصق توكن جديد' : 'EAAG...'}">
+              ${cfg.user_token_expires_at ? `<small style="font-size:11px;color:var(--text-muted);display:block;margin-top:4px;">انتهاء توكن المستخدم: ${escapeHTML(cfg.user_token_expires_at)} UTC</small>` : ''}
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
+            <button type="button" class="btn btn-secondary" onclick="metaSaveCredentials(this)"><i data-lucide="save"></i> حفظ بيانات التطبيق</button>
+            <button type="button" class="btn" onclick="metaDiscoverAccounts(this)"><i data-lucide="compass"></i> اكتشاف الحسابات (Discover Accounts)</button>
+          </div>
+          <div id="meta-discover-results" style="margin-top:16px;"></div>
+        </div>
+
+        <div class="settings-section-card" style="margin-top:16px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+            <h3 class="settings-section-title" style="margin:0;"><i data-lucide="link"></i> الحسابات المرتبطة (${accounts.length})</h3>
+            <button type="button" class="btn btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="loadMetaAccountsPanel()"><i data-lucide="refresh-cw"></i> تحديث القائمة</button>
+          </div>
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>صفحة فيسبوك</th>
+                  <th>حساب إنستغرام المرتبط</th>
+                  <th>صحة التوكن والانتهاء</th>
+                  <th>الحالة</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${accRows || '<tr><td colspan="5"><div class="empty-state"><i data-lucide="share-2"></i><p>لا توجد صفحات مرتبطة بعد. أدخل بيانات Meta واضغط «اكتشاف الحسابات».</p></div></td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+
+      refreshIcons();
+    })
+    .catch(() => {
+      root.innerHTML = '<div class="error-msg">تعذّر الاتصال بالخادم</div>';
+    });
+}
+
+function metaSaveCredentials(btn) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('meta_app_id', (document.getElementById('meta-app-id')?.value || '').trim());
+  fd.append('meta_app_secret', (document.getElementById('meta-app-secret')?.value || '').trim());
+  fd.append('meta_user_token', (document.getElementById('meta-user-token')?.value || '').trim());
+  fd.append('meta_graph_version', (document.getElementById('meta-graph-version')?.value || 'v27.0').trim());
+
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الحفظ...';
+  fetch('api.php?action=meta_save_credentials', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      showToast(d.message || (d.success ? 'تم الحفظ' : 'فشل الحفظ'), d.success ? 'success' : 'error');
+      if (d.success) loadMetaAccountsPanel();
+    })
+    .catch(() => { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); showToast('خطأ في الاتصال', 'error'); });
+}
+
+function metaDiscoverAccounts(btn) {
+  const box = document.getElementById('meta-discover-results');
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('meta_app_id', (document.getElementById('meta-app-id')?.value || '').trim());
+  fd.append('meta_app_secret', (document.getElementById('meta-app-secret')?.value || '').trim());
+  fd.append('meta_user_token', (document.getElementById('meta-user-token')?.value || '').trim());
+
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'جارٍ اكتشاف الصفحات...';
+  if (box) box.innerHTML = '<div class="loader-shimmer" style="height:70px;"></div>';
+
+  fetch('api.php?action=meta_discover_accounts', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      if (!d.success) {
+        if (box) box.innerHTML = `<div class="error-msg">${escapeHTML(d.message || 'فشل الاكتشاف')}</div>`;
+        showToast(d.message || 'فشل الاكتشاف', 'error');
+        return;
+      }
+      const pages = d.pages || [];
+      const missing = d.missing_permissions || [];
+      const warnHtml = missing.length
+        ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:10px;background:#fef3c7;border:1px solid #fcd34d;color:#92400e;font-size:12.5px;">
+             <strong>تنبيه صلاحيات ناقصة في التوكن:</strong> <code style="direction:ltr;">${escapeHTML(missing.join(', '))}</code>
+           </div>`
+        : '';
+
+      if (!pages.length) {
+        if (box) box.innerHTML = warnHtml + `<div class="error-msg">${escapeHTML(d.message || 'لم يتم العثور على صفحات.')}</div>`;
+        return;
+      }
+
+      const cards = pages.map(pg => `
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);cursor:pointer;">
+          <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+            <input type="checkbox" class="meta-disc-cb" value="${escapeHTML(pg.page_id)}" ${pg.already_connected ? 'checked' : ''} style="width:18px;height:18px;accent-color:var(--brand-600);cursor:pointer;">
+            ${pg.page_picture ? `<img src="${escapeHTML(pg.page_picture)}" alt="" style="width:44px;height:44px;border-radius:10px;object-fit:cover;border:1px solid var(--border);">` : ''}
+            <div style="min-width:0;">
+              <div style="font-weight:800;color:var(--text);">${escapeHTML(pg.page_name)} ${pg.already_connected ? '<span class="badge published" style="font-size:10px;margin-right:6px;">مرتبطة</span>' : ''}</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+                ${pg.ig_user_id ? `Instagram: <strong style="direction:ltr;">@${escapeHTML(pg.ig_username || pg.ig_user_id)}</strong>` : 'صفحة فيسبوك فقط (لا يوجد حساب إنستغرام احترافي مرتبط)'}
+              </div>
+            </div>
+          </div>
+          <code style="font-size:11px;color:var(--text-faint);direction:ltr;">${escapeHTML(pg.page_id)}</code>
+        </label>`).join('');
+
+      if (box) {
+        box.innerHTML = `
+          ${warnHtml}
+          <div style="padding:14px;border-radius:12px;background:var(--brand-50);border:1px solid var(--brand-100);">
+            <div style="font-weight:800;margin-bottom:10px;color:var(--brand-600);">اختر الصفحات التي تريد ربطها (${pages.length}):</div>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">${cards}</div>
+            <button type="button" class="btn" onclick="metaConnectSelectedAccounts(this)"><i data-lucide="check-circle"></i> ربط الحسابات المختارة</button>
+          </div>`;
+        refreshIcons();
+      }
+      showToast(d.message || 'تم الاكتشاف بنجاح', 'success');
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      if (box) box.innerHTML = '<div class="error-msg">تعذّر الاتصال بالخادم</div>';
+    });
+}
+
+function metaConnectSelectedAccounts(btn) {
+  const ids = Array.from(document.querySelectorAll('.meta-disc-cb:checked')).map(cb => cb.value);
+  if (!ids.length) {
+    showToast('اختر صفحة واحدة على الأقل', 'error');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('page_ids', JSON.stringify(ids));
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الربط...';
+  fetch('api.php?action=meta_connect_accounts', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      showToast(d.message || (d.success ? 'تم الربط' : 'فشل الربط'), d.success ? 'success' : 'error');
+      if (d.success) loadMetaAccountsPanel();
+    })
+    .catch(() => { btn.disabled = false; btn.innerHTML = orig; showToast('خطأ في الاتصال', 'error'); });
+}
+
+function metaToggleAccount(id, enabled) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  fd.append('is_enabled', enabled ? '1' : '0');
+  fetch('api.php?action=meta_toggle_account', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم التحديث', d.success ? 'success' : 'error');
+      loadMetaAccountsPanel();
+    })
+    .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+function metaTestAccount(id, btn) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  if (btn) btn.disabled = true;
+  fetch('api.php?action=meta_test_account', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (btn) btn.disabled = false;
+      showToast(d.message || (d.success ? 'الاتصال سليم' : 'فشل الاختبار'), d.success ? 'success' : 'error');
+      loadMetaAccountsPanel();
+    })
+    .catch(() => { if (btn) btn.disabled = false; showToast('خطأ في الاتصال', 'error'); });
+}
+
+function metaRefreshAccount(id, btn) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  if (btn) btn.disabled = true;
+  fetch('api.php?action=meta_refresh_account', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (btn) btn.disabled = false;
+      showToast(d.message || (d.success ? 'تم التحديث' : 'فشل التحديث'), d.success ? 'success' : 'error');
+      loadMetaAccountsPanel();
+    })
+    .catch(() => { if (btn) btn.disabled = false; showToast('خطأ في الاتصال', 'error'); });
+}
+
+function metaDisconnectAccount(id, pageName) {
+  if (!confirm(`هل تريد فصل حساب "${pageName}"؟ (سيتم الاحتفاظ بجميع المنشورات السابقة في السجل)`)) return;
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  fetch('api.php?action=meta_disconnect_account', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الفصل', d.success ? 'success' : 'error');
+      loadMetaAccountsPanel();
     })
     .catch(() => showToast('خطأ في الاتصال', 'error'));
 }

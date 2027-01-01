@@ -1,8 +1,9 @@
 FROM php:8.3-apache
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libonig-dev \
-    && docker-php-ext-install -j"$(nproc)" curl fileinfo mbstring mysqli pdo_mysql \
+    && apt-get install -y --no-install-recommends libcurl4-openssl-dev libonig-dev libjpeg62-turbo-dev libpng-dev libwebp-dev libfreetype6-dev \
+    && docker-php-ext-configure gd --with-jpeg --with-webp --with-freetype \
+    && docker-php-ext-install -j2 curl fileinfo gd mbstring mysqli pdo_mysql \
     && rm -rf /var/lib/apt/lists/* \
     && a2enmod rewrite headers \
     && sed -ri '/<Directory \/var\/www\/>/,/<\/Directory>/ s/AllowOverride None/AllowOverride All/' /etc/apache2/apache2.conf
