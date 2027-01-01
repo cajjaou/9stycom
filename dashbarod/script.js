@@ -5193,24 +5193,24 @@ function loadSocialPostEditor(id, pushUrl = true) {
       ? accounts.map(acc => {
           const fbChecked = post ? !!existingTargetSet[acc.id + ':facebook'] : true;
           const igChecked = post ? !!existingTargetSet[acc.id + ':instagram'] : true;
-          const pic = acc.page_picture ? `<img src="${escapeHTML(acc.page_picture)}" alt="" style="width:38px;height:38px;border-radius:9px;object-fit:cover;border:1px solid var(--border);">` : '';
+          const pic = acc.page_picture ? `<img src="${escapeHTML(acc.page_picture)}" alt="" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid var(--border);">` : '';
           return `
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);">
-              <div style="display:flex;align-items:center;gap:10px;">
+            <div class="sp-page-row">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;">
                 ${pic}
-                <div>
-                  <div style="font-weight:800;color:var(--text);">${escapeHTML(acc.page_name)}</div>
+                <div style="min-width:0;">
+                  <div style="font-weight:800;font-size:13.5px;color:var(--text);">${escapeHTML(acc.page_name)}</div>
                   <div style="font-size:11.5px;color:var(--text-muted);">${acc.ig_user_id ? ('Instagram: @' + escapeHTML(acc.ig_username || acc.ig_user_id)) : 'صفحة فيسبوك فقط'}</div>
                 </div>
               </div>
-              <div style="display:flex;gap:14px;align-items:center;">
-                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;font-size:13px;">
-                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="facebook" ${fbChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:17px;height:17px;accent-color:#1877F2;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <label class="sp-plat-chip">
+                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="facebook" ${fbChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:16px;height:16px;accent-color:#1877F2;">
                   <i class="fa-brands fa-facebook-f" style="color:#1877F2;"></i> Facebook
                 </label>
                 ${acc.ig_user_id ? `
-                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;font-size:13px;">
-                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="instagram" ${igChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:17px;height:17px;accent-color:#E4405F;">
+                <label class="sp-plat-chip">
+                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="instagram" ${igChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:16px;height:16px;accent-color:#E4405F;">
                   <i class="fa-brands fa-instagram" style="color:#E4405F;"></i> Instagram
                 </label>` : ''}
               </div>
@@ -5218,112 +5218,152 @@ function loadSocialPostEditor(id, pushUrl = true) {
         }).join('')
       : `<div class="error-msg">لا توجد صفحات Meta مرتبطة ومفعّلة بعد. <a href="javascript:void(0)" onclick="settingsActiveTab='meta'; loadSection('settings');" style="text-decoration:underline;font-weight:800;">اربط صفحتك الآن من الإعدادات ← حسابات Meta</a></div>`;
 
-    const initStatus = post ? (post.status === 'publishing' ? 'publish_now' : post.status) : 'draft';
+    const initStatus = post ? (post.status === 'publishing' ? 'publish_now' : post.status) : 'publish_now';
 
     area.innerHTML = `
-      <div class="card">
-        <div class="card-header" style="flex-wrap:wrap;gap:10px;">
-          <h2>${id ? ('تعديل منشور #' + id) : 'إنشاء منشور سوشيال جديد'}</h2>
-          <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')"><i data-lucide="arrow-right"></i> العودة للقائمة</button>
+      <div class="sp-topbar">
+        <div>
+          <h2 style="margin:0;font-size:18px;font-weight:800;color:var(--text);">${id ? ('تعديل منشور #' + id) : 'إنشاء منشور سوشيال جديد'}</h2>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">حرر المنشور على اليمين وشاهد المعاينة المباشرة كما سيظهر على فيسبوك وإنستغرام على اليسار</div>
         </div>
+        <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')"><i data-lucide="arrow-right"></i> العودة للقائمة</button>
+      </div>
 
-        <form id="social-post-form" onsubmit="submitSocialPost(event)" style="display:flex;flex-direction:column;gap:20px;">
-
-          <!-- 1. SELECT MEDIA -->
-          <div class="settings-section-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-              <h3 class="settings-section-title" style="margin:0;"><i data-lucide="images"></i> 1. اختيار الوسائط (صورة، فيديو، أو كاروسيل حتى 10 صور)</h3>
-              <button type="button" class="btn btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="openSocialMediaLibraryModal()"><i data-lucide="folder-open"></i> اختيار من مكتبة الموقع</button>
-            </div>
-            <div id="social-dropzone" style="border:2px dashed var(--border-strong);border-radius:12px;padding:20px;text-align:center;background:var(--surface-2);cursor:pointer;" onclick="document.getElementById('social-media-file-inp').click()">
-              <i data-lucide="upload-cloud" style="width:28px;height:28px;color:var(--brand-600);margin-bottom:6px;"></i>
-              <div style="font-weight:800;font-size:13.5px;">اسحب الصور أو الفيديو هنا أو اضغط للاختيار</div>
-              <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">JPG / PNG / WebP (تتحول تلقائياً لـ JPEG لإنستغرام) أو MP4 / MOV</div>
-              <input type="file" id="social-media-file-inp" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display:none;" onchange="handleSocialMediaUpload(this.files)">
-            </div>
-            <div id="social-media-list" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;"></div>
-          </div>
-
-          <!-- 2. CAPTION -->
-          <div class="settings-section-card">
-            <h3 class="settings-section-title"><i data-lucide="align-right"></i> 2. نص المنشور (Caption)</h3>
-            <textarea id="social-caption-inp" class="form-control" rows="5" dir="auto" placeholder="اكتب نص المنشور بالعربية أو الفرنسية مع الإيموجي والهاشتاغات..." oninput="updateSocialPreview()">${escapeHTML(post ? (post.caption || '') : '')}</textarea>
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:12px;">
-              <span id="social-char-counter" style="font-weight:700;color:var(--text-muted);">0 / 2200 حرف (حد إنستغرام)</span>
-              <span id="social-hashtag-warn" style="font-weight:700;color:var(--text-muted);">0 هاشتاغ</span>
-            </div>
-          </div>
-
-          <!-- 3. CAPTION PREVIEW (DIRECTLY UNDER CAPTION) -->
-          <div class="settings-section-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
-              <h3 class="settings-section-title" style="margin:0;"><i data-lucide="eye"></i> 3. معاينة المنشور المباشرة</h3>
-              <div class="analytics-tabs" style="margin:0;">
-                <button type="button" class="analytics-tab-btn active" id="prev-tab-fb" onclick="switchSocialPreviewTab('facebook')"><i class="fa-brands fa-facebook-f"></i> Facebook</button>
-                <button type="button" class="analytics-tab-btn" id="prev-tab-ig" onclick="switchSocialPreviewTab('instagram')"><i class="fa-brands fa-instagram"></i> Instagram</button>
+      <form id="social-post-form" onsubmit="submitSocialPost(event)">
+        <div class="sp-workspace">
+          <!-- RIGHT COLUMN: COMPOSER -->
+          <div class="sp-composer-col">
+            <!-- 1. MEDIA -->
+            <div class="sp-step-card">
+              <div class="sp-step-head">
+                <h3 class="sp-step-title"><span class="sp-step-num">1</span> الوسائط (صورة، فيديو، أو كاروسيل حتى 10 صور)</h3>
+                <button type="button" class="btn btn-secondary" style="padding:5px 11px;font-size:12px;" onclick="openSocialMediaLibraryModal()"><i data-lucide="folder-open"></i> مكتبة الموقع</button>
               </div>
-            </div>
-            <div id="social-live-preview-box" style="max-width:460px;margin:0 auto;border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden;box-shadow:var(--shadow-sm);"></div>
-          </div>
-
-          <!-- 4. SELECT PAGE -->
-          <div class="settings-section-card">
-            <h3 class="settings-section-title"><i data-lucide="share-2"></i> 4. اختيار الصفحة والمنصات</h3>
-            <div style="display:flex;flex-direction:column;gap:10px;">${pagesHtml}</div>
-          </div>
-
-          <!-- 5. FIRST COMMENT (OPTIONAL) -->
-          <div class="settings-section-card">
-            <h3 class="settings-section-title"><i data-lucide="message-square-plus"></i> 5. التعليق الأول (اختياري)</h3>
-            <textarea id="social-first-comment-inp" class="form-control" rows="2" dir="auto" placeholder="مثال: اقرأ التفاصيل الكاملة في الرابط: https://9sty.com/...">${escapeHTML(post ? (post.first_comment || '') : '')}</textarea>
-            <small style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:6px;">يُنشر تلقائياً كتعليق منفصل بعد نجاح نشر المنشور. اتركه فارغاً لعدم إرسال أي تعليق.</small>
-          </div>
-
-          <!-- 6. STATUS & SCHEDULING -->
-          <div class="settings-section-card">
-            <h3 class="settings-section-title"><i data-lucide="clock"></i> 6. حالة النشر والجدولة</h3>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:end;">
-              <div class="form-group" style="margin:0;">
-                <label>الحالة</label>
-                <select id="social-status-sel" class="form-control" onchange="toggleSocialScheduleInput()">
-                  <option value="draft" ${initStatus === 'draft' ? 'selected' : ''}>مسودة (Draft)</option>
-                  <option value="publish_now" ${initStatus === 'publish_now' ? 'selected' : ''}>نشر الآن (Publish now)</option>
-                  <option value="scheduled" ${initStatus === 'scheduled' ? 'selected' : ''}>مجدول (Scheduled)</option>
-                  <option value="pending" ${initStatus === 'pending' ? 'selected' : ''}>بانتظار الموافقة (Pending — لا يُنشر تلقائياً)</option>
-                </select>
+              <div id="social-dropzone" class="sp-dropzone" onclick="document.getElementById('social-media-file-inp').click()">
+                <i data-lucide="upload-cloud" style="width:24px;height:24px;color:var(--brand-600);margin-bottom:4px;"></i>
+                <div style="font-weight:800;font-size:13px;">اسحب الصور أو الفيديو هنا أو اضغط للاختيار</div>
+                <div style="font-size:11.5px;color:var(--text-muted);margin-top:2px;">JPG / PNG / WebP (تتحول تلقائياً لـ JPEG لإنستغرام) أو MP4 / MOV</div>
+                <input type="file" id="social-media-file-inp" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display:none;" onchange="handleSocialMediaUpload(this.files)">
               </div>
-              <div class="form-group" id="social-schedule-wrap" style="margin:0;display:${initStatus === 'scheduled' ? 'block' : 'none'};">
-                <label>تاريخ ووقت النشر (توقيت الدار البيضاء — Africa/Casablanca)</label>
+              <div id="social-media-list" class="sp-media-grid"></div>
+            </div>
+
+            <!-- 2. CAPTION -->
+            <div class="sp-step-card">
+              <div class="sp-step-head">
+                <h3 class="sp-step-title"><span class="sp-step-num">2</span> نص المنشور (Caption)</h3>
+                <div style="display:flex;gap:10px;align-items:center;font-size:11.5px;">
+                  <span id="social-hashtag-warn" style="font-weight:700;color:var(--text-muted);">0 هاشتاغ</span>
+                  <span id="social-char-counter" style="font-weight:700;color:var(--text-muted);">0 / 2200</span>
+                </div>
+              </div>
+              <textarea id="social-caption-inp" class="form-control" rows="5" dir="auto" placeholder="اكتب نص المنشور بالعربية أو الفرنسية مع الإيموجي والهاشتاغات..." oninput="updateSocialPreview()">${escapeHTML(post ? (post.caption || '') : '')}</textarea>
+            </div>
+
+            <!-- 3. SELECT PAGE & PLATFORMS -->
+            <div class="sp-step-card">
+              <div class="sp-step-head">
+                <h3 class="sp-step-title"><span class="sp-step-num">3</span> الصفحة والمنصات</h3>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;">${pagesHtml}</div>
+            </div>
+
+            <!-- 4. FIRST COMMENT -->
+            <div class="sp-step-card">
+              <div class="sp-step-head">
+                <h3 class="sp-step-title"><span class="sp-step-num">4</span> التعليق الأول (اختياري)</h3>
+                <span style="font-size:11px;color:var(--text-faint);">يُنشر تلقائياً بعد المنشور</span>
+              </div>
+              <textarea id="social-first-comment-inp" class="form-control" rows="2" dir="auto" placeholder="مثال: اقرأ التفاصيل الكاملة في الرابط: https://9sty.com/..." oninput="updateSocialPreview()">${escapeHTML(post ? (post.first_comment || '') : '')}</textarea>
+            </div>
+
+            <!-- 5. STATUS & SCHEDULING -->
+            <div class="sp-step-card">
+              <div class="sp-step-head">
+                <h3 class="sp-step-title"><span class="sp-step-num">5</span> حالة النشر والجدولة</h3>
+              </div>
+              <select id="social-status-sel" style="display:none;" onchange="toggleSocialScheduleInput()">
+                <option value="draft" ${initStatus === 'draft' ? 'selected' : ''}>مسودة</option>
+                <option value="publish_now" ${initStatus === 'publish_now' ? 'selected' : ''}>نشر الآن</option>
+                <option value="scheduled" ${initStatus === 'scheduled' ? 'selected' : ''}>مجدول</option>
+                <option value="pending" ${initStatus === 'pending' ? 'selected' : ''}>بانتظار الموافقة</option>
+              </select>
+              <div class="sp-status-pills" id="social-status-pills">
+                <button type="button" class="sp-status-pill ${initStatus === 'publish_now' ? 'active' : ''}" data-status="publish_now" onclick="selectSocialStatus('publish_now')">🚀 نشر الآن</button>
+                <button type="button" class="sp-status-pill ${initStatus === 'scheduled' ? 'active' : ''}" data-status="scheduled" onclick="selectSocialStatus('scheduled')">📅 مجدول</button>
+                <button type="button" class="sp-status-pill ${initStatus === 'draft' ? 'active' : ''}" data-status="draft" onclick="selectSocialStatus('draft')">📝 مسودة</button>
+                <button type="button" class="sp-status-pill ${initStatus === 'pending' ? 'active' : ''}" data-status="pending" onclick="selectSocialStatus('pending')">⏳ بانتظار الموافقة</button>
+              </div>
+              <div class="form-group" id="social-schedule-wrap" style="margin:12px 0 0;display:${initStatus === 'scheduled' ? 'block' : 'none'};">
+                <label style="font-size:12.5px;">تاريخ ووقت النشر (توقيت الدار البيضاء — Africa/Casablanca)</label>
                 <input type="datetime-local" id="social-scheduled-inp" class="form-control" style="direction:ltr;" value="${escapeHTML(post ? (post.scheduled_local || '') : '')}">
               </div>
             </div>
+
+            <!-- SUBMIT BAR -->
+            <div class="sp-actions-bar">
+              <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')">إلغاء</button>
+              <button type="submit" id="social-save-btn" class="btn"><i data-lucide="send"></i> <span id="social-save-btn-label">نشر الآن</span></button>
+            </div>
           </div>
 
-          <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid var(--border);">
-            <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')">إلغاء</button>
-            <button type="submit" id="social-save-btn" class="btn"><i data-lucide="save"></i> حفظ المنشور</button>
+          <!-- LEFT COLUMN: STICKY LIVE PREVIEW -->
+          <div class="sp-preview-col">
+            <div class="sp-preview-shell">
+              <div class="sp-preview-head">
+                <div style="display:flex;align-items:center;gap:6px;font-weight:800;font-size:13.5px;color:var(--text);">
+                  <i data-lucide="eye" style="width:17px;height:17px;color:var(--brand-600);"></i>
+                  معاينة المنشور
+                </div>
+                <div class="sp-preview-tabs">
+                  <button type="button" class="sp-preview-tab fb active" id="prev-tab-fb" onclick="switchSocialPreviewTab('facebook')"><i class="fa-brands fa-facebook-f"></i> Facebook</button>
+                  <button type="button" class="sp-preview-tab ig" id="prev-tab-ig" onclick="switchSocialPreviewTab('instagram')"><i class="fa-brands fa-instagram"></i> Instagram</button>
+                </div>
+              </div>
+              <div id="social-live-preview-box"></div>
+            </div>
           </div>
-        </form>
-      </div>`;
+        </div>
+      </form>`;
 
     // Drag & Drop handlers
     const dz = document.getElementById('social-dropzone');
     if (dz) {
-      dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--brand-600)'; });
-      dz.addEventListener('dragleave', () => { dz.style.borderColor = 'var(--border-strong)'; });
+      dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('is-dragover'); });
+      dz.addEventListener('dragleave', () => { dz.classList.remove('is-dragover'); });
       dz.addEventListener('drop', e => {
         e.preventDefault();
-        dz.style.borderColor = 'var(--border-strong)';
+        dz.classList.remove('is-dragover');
         if (e.dataTransfer && e.dataTransfer.files) handleSocialMediaUpload(e.dataTransfer.files);
       });
     }
 
+    selectSocialStatus(initStatus);
     renderSocialMediaList();
     updateSocialPreview();
     refreshIcons();
   }).catch(() => {
     area.innerHTML = '<div class="error-msg">تعذّر تحميل محرر المنشور</div>';
   });
+}
+
+function selectSocialStatus(val) {
+  const sel = document.getElementById('social-status-sel');
+  if (sel) sel.value = val;
+  document.querySelectorAll('#social-status-pills .sp-status-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.status === val);
+  });
+  toggleSocialScheduleInput();
+  const lbl = document.getElementById('social-save-btn-label');
+  if (lbl) {
+    const map = {
+      publish_now: 'نشر الآن على Meta',
+      scheduled: 'حفظ وجدولة المنشور',
+      draft: 'حفظ كمسودة',
+      pending: 'حفظ بانتظار الموافقة'
+    };
+    lbl.textContent = map[val] || 'حفظ المنشور';
+  }
 }
 
 function toggleSocialScheduleInput() {
@@ -5344,19 +5384,19 @@ function renderSocialMediaList() {
   if (!box) return;
   const list = socialEditorState.media || [];
   if (!list.length) {
-    box.innerHTML = '<div style="font-size:12px;color:var(--text-faint);">لم يتم اختيار أي وسائط بعد.</div>';
+    box.innerHTML = '';
     return;
   }
   box.innerHTML = list.map((m, idx) => `
-    <div style="position:relative;width:110px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface);">
+    <div class="sp-media-tile">
       ${m.media_type === 'video'
-        ? `<div style="height:86px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:22px;"><i class="fa-solid fa-film"></i></div>`
-        : `<img src="${escapeHTML(m.public_url)}" alt="" style="width:100%;height:86px;object-fit:cover;display:block;">`}
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px;background:var(--surface-2);font-size:11px;">
-        <button type="button" class="act-btn" style="width:22px;height:22px;" onclick="moveSocialMedia(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="تقديم">▶</button>
+        ? `<div style="height:76px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:20px;"><i class="fa-solid fa-film"></i></div>`
+        : `<img src="${escapeHTML(m.public_url)}" alt="">`}
+      <div class="sp-media-tile-bar">
+        <button type="button" class="act-btn" style="width:20px;height:20px;font-size:10px;" onclick="moveSocialMedia(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="تقديم">▶</button>
         <span style="font-weight:800;">${idx + 1}</span>
-        <button type="button" class="act-btn" style="width:22px;height:22px;" onclick="moveSocialMedia(${idx}, 1)" ${idx === list.length - 1 ? 'disabled' : ''} title="تأخير">◀</button>
-        <button type="button" class="act-btn del" style="width:22px;height:22px;" onclick="removeSocialMedia(${idx})" title="إزالة">×</button>
+        <button type="button" class="act-btn" style="width:20px;height:20px;font-size:10px;" onclick="moveSocialMedia(${idx}, 1)" ${idx === list.length - 1 ? 'disabled' : ''} title="تأخير">◀</button>
+        <button type="button" class="act-btn del" style="width:20px;height:20px;font-size:11px;" onclick="removeSocialMedia(${idx})" title="إزالة">×</button>
       </div>
     </div>`).join('');
 }
@@ -5455,62 +5495,159 @@ function pickSocialLibraryItem(name) {
     });
 }
 
+function formatSocialPreviewText(raw) {
+  if (!raw) return '<span style="color:var(--text-faint);">سيظهر نص المنشور هنا كما سيراه المتابعون...</span>';
+  return escapeHTML(raw)
+    .replace(/(#[\p{L}\p{N}_]+)/gu, '<span class="sp-hashtag">$1</span>')
+    .replace(/\r?\n/g, '<br>');
+}
+
 function updateSocialPreview() {
   const caption = document.getElementById('social-caption-inp')?.value || '';
+  const firstComment = (document.getElementById('social-first-comment-inp')?.value || '').trim();
   const charEl = document.getElementById('social-char-counter');
   const hashEl = document.getElementById('social-hashtag-warn');
   const previewBox = document.getElementById('social-live-preview-box');
 
   const len = caption.length;
   if (charEl) {
-    charEl.textContent = `${len} / 2200 حرف (حد إنستغرام)`;
+    charEl.textContent = `${len} / 2200`;
     charEl.style.color = len > 2200 ? '#dc2626' : (len > 1900 ? '#d97706' : 'var(--text-muted)');
   }
   const hashtags = (caption.match(/#[\p{L}\p{N}_]+/gu) || []).length;
   if (hashEl) {
-    hashEl.textContent = hashtags > 30 ? `⚠️ ${hashtags} هاشتاغ (الحد الأقصى لإنستغرام 30!)` : `${hashtags} هاشتاغ`;
+    hashEl.textContent = hashtags > 30 ? `⚠️ ${hashtags} هاشتاغ (الحد الأقصى 30)` : `${hashtags} هاشتاغ`;
     hashEl.style.color = hashtags > 30 ? '#dc2626' : 'var(--text-muted)';
   }
 
   if (!previewBox) return;
-  const firstAcc = socialEditorState.accounts[0] || { page_name: '9sty.com', ig_username: '9sty_news', page_picture: '' };
+
+  // Prefer the first checked account so preview matches selected Page
+  const checkedCb = document.querySelector('.sp-target-cb:checked');
+  const checkedAccId = checkedCb ? Number(checkedCb.dataset.accountId) : null;
+  const firstAcc = (checkedAccId && socialEditorState.accounts.find(a => Number(a.id) === checkedAccId))
+    || socialEditorState.accounts[0]
+    || { page_name: '9sty.com', ig_username: '9sty_news', page_picture: '' };
+
   const isIg = socialEditorState.previewTab === 'instagram';
   const mediaList = socialEditorState.media || [];
   const firstMedia = mediaList[0] || null;
-
-  const mediaHtml = firstMedia
-    ? (firstMedia.media_type === 'video'
-        ? `<div style="height:240px;background:#0f1d2e;color:#f1d025;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-play-circle" style="font-size:38px;"></i><span style="font-size:12px;">معاينة فيديو / Reel</span></div>`
-        : `<div style="position:relative;"><img src="${escapeHTML(firstMedia.public_url)}" alt="" style="width:100%;max-height:360px;object-fit:cover;display:block;">${mediaList.length > 1 ? `<span style="position:absolute;top:10px;left:10px;background:rgba(15,29,46,.82);color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;font-weight:700;">1 / ${mediaList.length}</span>` : ''}</div>`)
-    : '<div style="height:140px;background:var(--surface-2);display:grid;place-items:center;color:var(--text-faint);font-size:12.5px;">لا توجد وسائط محددة</div>';
-
-  const safeCaptionHtml = caption
-    ? escapeHTML(caption).replace(/\r?\n/g, '<br>')
-    : '<span style="color:var(--text-faint);">سيظهر نص المنشور هنا كما سيراه المتابعون...</span>';
+  const safeCaptionHtml = formatSocialPreviewText(caption);
 
   if (isIg) {
+    let igMediaHtml = '<div style="height:240px;background:var(--surface-2);display:grid;place-items:center;color:var(--text-faint);font-size:12.5px;">أضف صورة أو فيديو لمعاينة إنستغرام</div>';
+    if (firstMedia) {
+      if (firstMedia.media_type === 'video') {
+        igMediaHtml = `<div class="sp-ig-media"><video src="${escapeHTML(firstMedia.public_url)}" controls muted playsinline></video><span style="position:absolute;top:10px;left:10px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;font-weight:700;">Reel</span></div>`;
+      } else {
+        igMediaHtml = `<div class="sp-ig-media"><img src="${escapeHTML(firstMedia.public_url)}" alt="">${mediaList.length > 1 ? `<span style="position:absolute;top:10px;left:10px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;font-weight:700;">1 / ${mediaList.length}</span>` : ''}</div>`;
+      }
+    }
+    const dotsHtml = mediaList.length > 1
+      ? `<div class="sp-ig-dots">${mediaList.slice(0, 6).map((_, i) => `<span class="sp-ig-dot ${i === 0 ? 'active' : ''}"></span>`).join('')}</div>`
+      : '';
+    const igAvatar = firstAcc.page_picture
+      ? `<span class="sp-ig-ring"><img src="${escapeHTML(firstAcc.page_picture)}" alt=""></span>`
+      : `<div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-instagram"></i></div>`;
+
     previewBox.innerHTML = `
-      <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);">
-        ${firstAcc.page_picture ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;">` : '<div style="width:32px;height:32px;border-radius:50%;background:#E4405F;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-instagram"></i></div>'}
-        <strong style="font-size:13px;direction:ltr;">@${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
-      </div>
-      ${mediaHtml}
-      <div style="padding:12px 14px;font-size:13.5px;line-height:1.6;" dir="auto">
-        <strong style="direction:ltr;margin-left:6px;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
-        ${safeCaptionHtml}
-      </div>`;
-  } else {
-    previewBox.innerHTML = `
-      <div style="display:flex;align-items:center;gap:10px;padding:12px 14px;">
-        ${firstAcc.page_picture ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:38px;height:38px;border-radius:50%;object-fit:cover;">` : '<div style="width:38px;height:38px;border-radius:50%;background:#1877F2;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-facebook-f"></i></div>'}
-        <div>
-          <div style="font-weight:800;font-size:13.5px;">${escapeHTML(firstAcc.page_name)}</div>
-          <div style="font-size:11px;color:var(--text-faint);">الآن • <i class="fa-solid fa-earth-africa"></i></div>
+      <div class="sp-ig-card">
+        <div class="sp-ig-header">
+          <div style="display:flex;align-items:center;gap:9px;">
+            ${igAvatar}
+            <strong style="font-size:13px;direction:ltr;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
+          </div>
+          <span style="color:var(--text-faint);font-weight:900;letter-spacing:1px;">•••</span>
         </div>
-      </div>
-      <div style="padding:0 14px 12px;font-size:14px;line-height:1.65;" dir="auto">${safeCaptionHtml}</div>
-      ${mediaHtml}`;
+        ${igMediaHtml}
+        ${dotsHtml}
+        <div class="sp-ig-actions">
+          <div style="display:flex;gap:14px;">
+            <i class="fa-regular fa-heart"></i>
+            <i class="fa-regular fa-comment"></i>
+            <i class="fa-regular fa-paper-plane"></i>
+          </div>
+          <i class="fa-regular fa-bookmark"></i>
+        </div>
+        <div class="sp-ig-caption" dir="auto">
+          <strong style="direction:ltr;margin-left:6px;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
+          ${safeCaptionHtml}
+        </div>
+        ${firstComment ? `
+          <div style="padding:8px 14px 12px;border-top:1px solid rgba(128,128,128,.16);font-size:12.5px;line-height:1.5;" dir="auto">
+            <span style="font-size:10.5px;color:var(--text-faint);display:block;margin-bottom:2px;">التعليق الأول (تلقائي بعد النشر)</span>
+            <strong style="direction:ltr;margin-left:6px;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
+            ${formatSocialPreviewText(firstComment)}
+          </div>` : ''}
+      </div>`;
+    return;
   }
+
+  // Authentic Facebook Post Preview (exact natural image proportions & FB multi-photo grids)
+  let fbMediaHtml = '';
+  if (mediaList.length === 1) {
+    if (firstMedia.media_type === 'video') {
+      fbMediaHtml = `<div class="sp-fb-media-single"><video src="${escapeHTML(firstMedia.public_url)}" controls muted playsinline></video></div>`;
+    } else {
+      fbMediaHtml = `<div class="sp-fb-media-single"><img src="${escapeHTML(firstMedia.public_url)}" alt=""></div>`;
+    }
+  } else if (mediaList.length === 2) {
+    fbMediaHtml = `<div class="sp-fb-grid-2">${mediaList.map(m => `<img src="${escapeHTML(m.public_url)}" alt="">`).join('')}</div>`;
+  } else if (mediaList.length === 3) {
+    fbMediaHtml = `<div class="sp-fb-grid-3">
+      <img class="sp-g-first" src="${escapeHTML(mediaList[0].public_url)}" alt="">
+      <img class="sp-g-sub" src="${escapeHTML(mediaList[1].public_url)}" alt="">
+      <img class="sp-g-sub" src="${escapeHTML(mediaList[2].public_url)}" alt="">
+    </div>`;
+  } else if (mediaList.length >= 4) {
+    const extra = mediaList.length - 4;
+    fbMediaHtml = `<div class="sp-fb-grid-4">
+      ${mediaList.slice(0, 4).map((m, idx) => `
+        <div class="sp-g-cell">
+          <img src="${escapeHTML(m.public_url)}" alt="">
+          ${idx === 3 && extra > 0 ? `<div class="sp-fb-more-overlay">+${extra}</div>` : ''}
+        </div>`).join('')}
+    </div>`;
+  }
+
+  const fbAvatar = firstAcc.page_picture
+    ? `<img class="sp-fb-avatar" src="${escapeHTML(firstAcc.page_picture)}" alt="">`
+    : `<div class="sp-fb-avatar" style="background:#1877F2;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-facebook-f"></i></div>`;
+
+  previewBox.innerHTML = `
+    <div class="sp-fb-card">
+      <div class="sp-fb-header">
+        <div class="sp-fb-author">
+          ${fbAvatar}
+          <div>
+            <div class="sp-fb-name">${escapeHTML(firstAcc.page_name)}</div>
+            <div class="sp-fb-meta"><span>الآن</span><span>·</span><i class="fa-solid fa-earth-africa"></i></div>
+          </div>
+        </div>
+        <span style="color:#65676b;font-weight:900;letter-spacing:1px;">•••</span>
+      </div>
+      <div class="sp-fb-caption" dir="auto">${safeCaptionHtml}</div>
+      ${fbMediaHtml}
+      <div class="sp-fb-stats">
+        <span>👍 ❤️ 12</span>
+        <span>${firstComment ? '1 تعليق' : '0 تعليقات'} · 0 مشاركة</span>
+      </div>
+      <div class="sp-fb-actions">
+        <div class="sp-fb-act"><i class="fa-regular fa-thumbs-up"></i> أعجبني</div>
+        <div class="sp-fb-act"><i class="fa-regular fa-comment"></i> تعليق</div>
+        <div class="sp-fb-act"><i class="fa-solid fa-share"></i> مشاركة</div>
+      </div>
+      ${firstComment ? `
+        <div class="sp-fb-first-comment">
+          ${firstAcc.page_picture
+            ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" alt="">`
+            : `<div style="width:28px;height:28px;border-radius:50%;background:#1877F2;color:#fff;display:grid;place-items:center;font-size:11px;flex-shrink:0;"><i class="fa-brands fa-facebook-f"></i></div>`}
+          <div class="sp-fb-comment-bubble" dir="auto">
+            <div style="font-weight:800;font-size:12px;margin-bottom:2px;">${escapeHTML(firstAcc.page_name)} <span style="font-weight:600;font-size:10.5px;color:#1877F2;">• التعليق الأول</span></div>
+            <div>${formatSocialPreviewText(firstComment)}</div>
+          </div>
+        </div>` : ''}
+    </div>`;
 }
 
 function submitSocialPost(e) {
