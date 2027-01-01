@@ -73,9 +73,9 @@ function meta_social_ensure_tables(PDO $pdo): void
     }
     $checked = true;
     try {
-        $pdo->query("SELECT id FROM social_accounts LIMIT 1");
-    } catch (Throwable $e) {
         meta_social_run_migrations($pdo, 'up');
+    } catch (Throwable $e) {
+        error_log('[meta_social_ensure_tables] ' . $e->getMessage());
     }
 }
 
