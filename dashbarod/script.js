@@ -137,6 +137,7 @@ var SECTION_META = {
   bots: { title: 'حماية البوتات (Firewall)', subtitle: 'مراقبة البوتات التي دخلت للموقع ومنع البوتات الخبيثة تلقائياً' },
   posts: { title: 'إدارة الأخبار والمقالات', subtitle: 'إضافة وتعديل وحذف المقالات' },
   shortposts: { title: 'المنشورات القصيرة (Short Posts)', subtitle: 'إدارة المنشورات السريعة، الصور، والروابط برمز كود' },
+  socialposts: { title: 'منشورات فيسبوك وإنستغرام', subtitle: 'إنشاء وجدولة ونشر المنشورات على صفحات فيسبوك وحسابات إنستغرام' },
   categories: { title: 'الأقسام', subtitle: 'تنظيم تصنيفات الموقع' },
   adsense: { title: 'إعلانات أدسنس', subtitle: 'إدارة مساحات Google AdSense' },
   banners: { title: 'البنرات المخصصة', subtitle: 'إدارة الإعلانات المخصصة' },
@@ -156,6 +157,7 @@ var DASH_SECTION_PATHS = {
   bots: '/dashbarod/bots',
   posts: '/dashbarod/news',
   shortposts: '/dashbarod/posts',
+  socialposts: '/dashbarod/social',
   categories: '/dashbarod/categories',
   shares: '/dashbarod/shares',
   shortlinks: '/dashbarod/shortlinks',
@@ -184,6 +186,8 @@ function resolveDashboardRoute(pathname) {
   if ((m = clean.match(/^\/dashbarod\/news\/edit\/(\d+)$/i))) return { type: 'post_editor', id: m[1] };
   if ((m = clean.match(/^\/dashbarod\/posts\/create$/i))) return { type: 'short_editor', id: null };
   if ((m = clean.match(/^\/dashbarod\/posts\/edit\/(\d+)$/i))) return { type: 'short_editor', id: m[1] };
+  if ((m = clean.match(/^\/dashbarod\/social\/create$/i))) return { type: 'social_editor', id: null };
+  if ((m = clean.match(/^\/dashbarod\/social\/edit\/(\d+)$/i))) return { type: 'social_editor', id: m[1] };
 
   for (var key in DASH_SECTION_PATHS) {
     if (DASH_SECTION_PATHS[key].toLowerCase() === clean.toLowerCase()) {
@@ -200,6 +204,8 @@ function navigateFromCurrentUrl() {
       loadPostEditor(route.id, false);
     } else if (route.type === 'short_editor') {
       loadShortPostEditor(route.id, false);
+    } else if (route.type === 'social_editor') {
+      loadSocialPostEditor(route.id, false);
     } else if (route.type === 'section') {
       loadSection(route.name, false);
     }
@@ -262,6 +268,7 @@ function loadSection(name, pushUrl = true) {
     case 'bots': renderBotsFirewallSection(area); break;
     case 'posts': renderPosts(area); break;
     case 'shortposts': renderShortPosts(area); break;
+    case 'socialposts': renderSocialPosts(area); break;
     case 'categories': renderCategories(area); break;
     case 'adsense': renderAdsense(area); break;
     case 'banners': renderBanners(area); break;
@@ -4988,6 +4995,626 @@ function metaDisconnectAccount(id, pageName) {
       loadMetaAccountsPanel();
     })
     .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+// =========================================================================
+// SOCIAL POSTS MODULE (PHASE 2 — LIST & NEW/EDIT POST WITH LIVE PREVIEW)
+// =========================================================================
+var socialPostsState = { page: 1, status: '', account_id: '', search: '' };
+var socialEditorState = { id: null, media: [], previewTab: 'facebook', accounts: [] };
+
+function socialStatusBadge(st) {
+  const map = {
+    draft: '<span class="badge archived">مسودة</span>',
+    pending: '<span class="badge draft">بانتظار الموافقة</span>',
+    scheduled: '<span class="badge" style="background:#dbeafe;color:#1d4ed8;">مجدول</span>',
+    publishing: '<span class="badge" style="background:#fef3c7;color:#92400e;">جارٍ النشر...</span>',
+    published: '<span class="badge published">منشور</span>',
+    partial: '<span class="badge" style="background:#ffedd5;color:#c2410c;">نشر جزئي</span>',
+    failed: '<span class="badge" style="background:#fee2e2;color:#b91c1c;">فشل النشر</span>'
+  };
+  return map[st] || `<span class="badge">${escapeHTML(st || '')}</span>`;
+}
+
+function renderSocialPosts(container, page = 1) {
+  socialPostsState.page = page;
+  container.innerHTML = '<div class="card"><div class="loader-shimmer" style="height:100px;"></div></div>';
+
+  const qs = new URLSearchParams({
+    action: 'social_list_posts',
+    page: String(page),
+    per_page: '20',
+    status: socialPostsState.status,
+    account_id: socialPostsState.account_id,
+    search: socialPostsState.search
+  });
+
+  fetch('api.php?' + qs.toString(), { cache: 'no-store' })
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) {
+        container.innerHTML = `<div class="error-msg">${escapeHTML(data.message || 'تعذر التحميل')}</div>`;
+        return;
+      }
+      const posts = data.posts || [];
+      const accounts = data.accounts || [];
+      const accOpts = '<option value="">كل الصفحات</option>' +
+        accounts.map(a => `<option value="${a.id}" ${String(socialPostsState.account_id) === String(a.id) ? 'selected' : ''}>${escapeHTML(a.page_name)}</option>`).join('');
+
+      const rows = posts.map(p => {
+        const thumb = p.thumb_url
+          ? (p.thumb_type === 'video'
+              ? `<div style="width:54px;height:54px;border-radius:10px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:18px;position:relative;"><i class="fa-solid fa-play"></i></div>`
+              : `<div style="position:relative;width:54px;height:54px;"><img src="${escapeHTML(p.thumb_url)}" alt="" style="width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid var(--border);">${Number(p.media_count) > 1 ? `<span style="position:absolute;bottom:2px;left:2px;background:rgba(28,52,82,.85);color:#fff;font-size:10px;padding:1px 5px;border-radius:6px;font-weight:800;">+${Number(p.media_count) - 1}</span>` : ''}</div>`)
+          : '<div style="width:54px;height:54px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);display:grid;place-items:center;color:var(--text-faint);font-size:11px;">نص</div>';
+
+        const excerpt = (p.caption || '').length > 90 ? (p.caption.slice(0, 90) + '...') : (p.caption || '—');
+        const srcTag = p.source === 'mcp' ? '<span class="badge" style="background:#ede9fe;color:#6d28d9;font-size:10px;margin-right:4px;">MCP</span>' : '';
+
+        const targetsHtml = (p.targets || []).map(t => {
+          const isFb = t.platform === 'facebook';
+          const icon = isFb ? '<i class="fa-brands fa-facebook-f"></i>' : '<i class="fa-brands fa-instagram"></i>';
+          const bg = t.status === 'published' ? (isFb ? '#1877F2' : '#E4405F') : (t.status === 'failed' ? '#ef4444' : 'var(--surface-2)');
+          const col = (t.status === 'published' || t.status === 'failed') ? '#fff' : 'var(--text-muted)';
+          const title = `${t.page_name || ''} (${t.platform}) — ${t.status}${t.last_error ? ': ' + t.last_error : ''}`;
+          const linkOpen = t.permalink ? `<a href="${escapeHTML(t.permalink)}" target="_blank" rel="noopener" title="عرض المنشور المباشر — ${escapeHTML(title)}" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:${bg};color:${col};font-size:12px;">${icon}</a>`
+            : `<span title="${escapeHTML(title)}" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:${bg};color:${col};font-size:12px;border:1px solid var(--border);">${icon}</span>`;
+          const cmtFail = t.comment_status === 'failed'
+            ? `<button type="button" class="act-btn warn" style="width:auto;padding:2px 6px;font-size:10px;" onclick="socialRetryComment(${Number(t.id)})" title="${escapeHTML(t.comment_error || 'فشل التعليق الأول')}">إعادة التعليق</button>`
+            : '';
+          return linkOpen + cmtFail;
+        }).join(' ');
+
+        const datesHtml = `
+          ${p.scheduled_casa ? `<div style="font-size:11.5px;color:#1d4ed8;font-weight:700;">جدولة: ${escapeHTML(p.scheduled_casa)}</div>` : ''}
+          ${p.published_at ? `<div style="font-size:11.5px;color:#059669;font-weight:700;">نُشر: ${escapeHTML(String(p.published_at).slice(0, 16))}</div>` : ''}
+          ${!p.scheduled_casa && !p.published_at ? `<div style="font-size:11.5px;color:var(--text-faint);">${escapeHTML(String(p.created_at || '').slice(0, 16))}</div>` : ''}`;
+
+        const canApprove = p.status === 'pending';
+        const canPublish = ['draft', 'pending', 'scheduled'].includes(p.status);
+        const canRetry = ['failed', 'partial'].includes(p.status);
+
+        return `
+          <tr>
+            <td>${thumb}</td>
+            <td style="max-width:280px;">
+              <div dir="auto" style="font-weight:700;font-size:13px;color:var(--text);line-height:1.5;">${escapeHTML(excerpt)}</div>
+              <div style="margin-top:4px;font-size:11px;color:var(--text-faint);">#${p.id} ${srcTag}${p.first_comment ? ' • <span style="color:var(--info);">يحتوي على تعليق أول</span>' : ''}</div>
+            </td>
+            <td><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${targetsHtml || '—'}</div></td>
+            <td>${socialStatusBadge(p.status)}</td>
+            <td>${datesHtml}</td>
+            <td>
+              <div class="table-actions">
+                ${p.status !== 'published' ? `<button class="act-btn" onclick="loadSocialPostEditor(${Number(p.id)}, true)" title="تعديل"><i data-lucide="pencil"></i></button>` : ''}
+                <button class="act-btn" onclick="socialDuplicatePost(${Number(p.id)})" title="تكرار كمسودة"><i data-lucide="copy"></i></button>
+                ${canApprove ? `<button class="act-btn" style="color:#059669;" onclick="socialApprovePost(${Number(p.id)})" title="موافقة"><i data-lucide="check-circle"></i></button>` : ''}
+                ${canPublish ? `<button class="act-btn" style="color:#2563eb;" onclick="socialPublishNow(${Number(p.id)})" title="نشر الآن"><i data-lucide="send"></i></button>` : ''}
+                ${canRetry ? `<button class="act-btn warn" onclick="socialPublishNow(${Number(p.id)}, true)" title="إعادة المحاولة للأهداف الفاشلة"><i data-lucide="rotate-cw"></i></button>` : ''}
+                <button class="act-btn del" onclick="socialDeletePost(${Number(p.id)})" title="حذف"><i data-lucide="trash-2"></i></button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+
+      container.innerHTML = `
+        <div class="card">
+          <div class="card-header" style="flex-wrap:wrap;gap:12px;">
+            <div>
+              <h2>منشورات فيسبوك وإنستغرام <span style="color:var(--text-muted);font-size:13px;">(${data.pagination.total})</span></h2>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary" onclick="settingsActiveTab='meta'; loadSection('settings');"><i data-lucide="settings"></i> حسابات Meta</button>
+              <button type="button" class="btn" onclick="loadSocialPostEditor(null, true)"><i data-lucide="plus"></i> منشور جديد</button>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+            <input type="text" id="social-search-inp" class="form-control" style="flex:1;min-width:190px;" placeholder="بحث في نص المنشورات..." value="${escapeHTML(socialPostsState.search)}" onkeydown="if(event.key==='Enter'){socialPostsState.search=this.value.trim();renderSocialPosts(document.getElementById('main-content'),1);}">
+            <select class="form-control" style="width:auto;min-width:150px;" onchange="socialPostsState.status=this.value; renderSocialPosts(document.getElementById('main-content'), 1);">
+              <option value="">كل الحالات</option>
+              <option value="draft" ${socialPostsState.status === 'draft' ? 'selected' : ''}>مسودة</option>
+              <option value="pending" ${socialPostsState.status === 'pending' ? 'selected' : ''}>بانتظار الموافقة</option>
+              <option value="scheduled" ${socialPostsState.status === 'scheduled' ? 'selected' : ''}>مجدول</option>
+              <option value="published" ${socialPostsState.status === 'published' ? 'selected' : ''}>منشور</option>
+              <option value="partial" ${socialPostsState.status === 'partial' ? 'selected' : ''}>نشر جزئي</option>
+              <option value="failed" ${socialPostsState.status === 'failed' ? 'selected' : ''}>فشل</option>
+            </select>
+            <select class="form-control" style="width:auto;min-width:170px;" onchange="socialPostsState.account_id=this.value; renderSocialPosts(document.getElementById('main-content'), 1);">
+              ${accOpts}
+            </select>
+            <button type="button" class="btn btn-secondary" onclick="socialPostsState.search=(document.getElementById('social-search-inp')?.value||'').trim(); renderSocialPosts(document.getElementById('main-content'), 1);"><i data-lucide="search"></i></button>
+          </div>
+
+          <div class="table-responsive">
+            <table>
+              <thead>
+                <tr>
+                  <th>معاينة</th>
+                  <th>النص (Caption)</th>
+                  <th>المنصات والروابط</th>
+                  <th>الحالة</th>
+                  <th>التاريخ</th>
+                  <th>إجراءات</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows || `<tr><td colspan="6"><div class="empty-state"><i data-lucide="send"></i><p>لا توجد منشورات سوشيال بعد</p><button class="btn" style="margin-top:10px;" onclick="loadSocialPostEditor(null, true)"><i data-lucide="plus"></i> إنشاء أول منشور</button></div></td></tr>`}
+              </tbody>
+            </table>
+          </div>
+          ${renderPagination(data.pagination)}
+        </div>`;
+
+      refreshIcons();
+      bindPagination(container, p => renderSocialPosts(container, p));
+    })
+    .catch(() => {
+      container.innerHTML = '<div class="error-msg">تعذّر تحميل منشورات السوشيال</div>';
+    });
+}
+
+function loadSocialPostEditor(id, pushUrl = true) {
+  closeMobileMenu();
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  var menu = document.getElementById('menu-socialposts');
+  if (menu) menu.classList.add('active');
+  syncActiveSidebarGroup(menu);
+  if (pushUrl) {
+    pushDashboardPath(id ? ('/dashbarod/social/edit/' + id) : '/dashbarod/social/create');
+  }
+
+  document.getElementById('page-title').textContent = id ? ('تعديل منشور سوشيال #' + id) : 'منشور جديد (فيسبوك وإنستغرام)';
+  document.getElementById('page-subtitle').textContent = 'اختر الوسائط، اكتب النص، عاين المظهر المباشر، ثم انشر أو جدول';
+
+  const area = document.getElementById('main-content');
+  area.innerHTML = '<div class="card"><div class="loader-shimmer" style="height:140px;"></div></div>';
+  socialEditorState = { id: id ? Number(id) : null, media: [], previewTab: 'facebook', accounts: [] };
+
+  const promises = [fetch('api.php?action=meta_get_config', { cache: 'no-store' }).then(r => r.json())];
+  if (id) {
+    promises.push(fetch('api.php?action=social_get_post&id=' + encodeURIComponent(id), { cache: 'no-store' }).then(r => r.json()));
+  }
+
+  Promise.all(promises).then(([accData, postData]) => {
+    const accounts = ((accData && accData.accounts) || []).filter(a => Number(a.is_enabled) === 1);
+    socialEditorState.accounts = accounts;
+    const post = (postData && postData.success) ? postData.post : null;
+    if (post && Array.isArray(post.media)) {
+      socialEditorState.media = post.media;
+    }
+
+    const existingTargetSet = {};
+    if (post && Array.isArray(post.targets)) {
+      post.targets.forEach(t => { existingTargetSet[t.account_id + ':' + t.platform] = true; });
+    }
+
+    const pagesHtml = accounts.length
+      ? accounts.map(acc => {
+          const fbChecked = post ? !!existingTargetSet[acc.id + ':facebook'] : true;
+          const igChecked = post ? !!existingTargetSet[acc.id + ':instagram'] : true;
+          const pic = acc.page_picture ? `<img src="${escapeHTML(acc.page_picture)}" alt="" style="width:38px;height:38px;border-radius:9px;object-fit:cover;border:1px solid var(--border);">` : '';
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2);">
+              <div style="display:flex;align-items:center;gap:10px;">
+                ${pic}
+                <div>
+                  <div style="font-weight:800;color:var(--text);">${escapeHTML(acc.page_name)}</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">${acc.ig_user_id ? ('Instagram: @' + escapeHTML(acc.ig_username || acc.ig_user_id)) : 'صفحة فيسبوك فقط'}</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:14px;align-items:center;">
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;font-size:13px;">
+                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="facebook" ${fbChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:17px;height:17px;accent-color:#1877F2;">
+                  <i class="fa-brands fa-facebook-f" style="color:#1877F2;"></i> Facebook
+                </label>
+                ${acc.ig_user_id ? `
+                <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;font-size:13px;">
+                  <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="instagram" ${igChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:17px;height:17px;accent-color:#E4405F;">
+                  <i class="fa-brands fa-instagram" style="color:#E4405F;"></i> Instagram
+                </label>` : ''}
+              </div>
+            </div>`;
+        }).join('')
+      : `<div class="error-msg">لا توجد صفحات Meta مرتبطة ومفعّلة بعد. <a href="javascript:void(0)" onclick="settingsActiveTab='meta'; loadSection('settings');" style="text-decoration:underline;font-weight:800;">اربط صفحتك الآن من الإعدادات ← حسابات Meta</a></div>`;
+
+    const initStatus = post ? (post.status === 'publishing' ? 'publish_now' : post.status) : 'draft';
+
+    area.innerHTML = `
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+          <h2>${id ? ('تعديل منشور #' + id) : 'إنشاء منشور سوشيال جديد'}</h2>
+          <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')"><i data-lucide="arrow-right"></i> العودة للقائمة</button>
+        </div>
+
+        <form id="social-post-form" onsubmit="submitSocialPost(event)" style="display:flex;flex-direction:column;gap:20px;">
+
+          <!-- 1. SELECT MEDIA -->
+          <div class="settings-section-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <h3 class="settings-section-title" style="margin:0;"><i data-lucide="images"></i> 1. اختيار الوسائط (صورة، فيديو، أو كاروسيل حتى 10 صور)</h3>
+              <button type="button" class="btn btn-secondary" style="padding:6px 12px;font-size:12px;" onclick="openSocialMediaLibraryModal()"><i data-lucide="folder-open"></i> اختيار من مكتبة الموقع</button>
+            </div>
+            <div id="social-dropzone" style="border:2px dashed var(--border-strong);border-radius:12px;padding:20px;text-align:center;background:var(--surface-2);cursor:pointer;" onclick="document.getElementById('social-media-file-inp').click()">
+              <i data-lucide="upload-cloud" style="width:28px;height:28px;color:var(--brand-600);margin-bottom:6px;"></i>
+              <div style="font-weight:800;font-size:13.5px;">اسحب الصور أو الفيديو هنا أو اضغط للاختيار</div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">JPG / PNG / WebP (تتحول تلقائياً لـ JPEG لإنستغرام) أو MP4 / MOV</div>
+              <input type="file" id="social-media-file-inp" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" style="display:none;" onchange="handleSocialMediaUpload(this.files)">
+            </div>
+            <div id="social-media-list" style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;"></div>
+          </div>
+
+          <!-- 2. CAPTION -->
+          <div class="settings-section-card">
+            <h3 class="settings-section-title"><i data-lucide="align-right"></i> 2. نص المنشور (Caption)</h3>
+            <textarea id="social-caption-inp" class="form-control" rows="5" dir="auto" placeholder="اكتب نص المنشور بالعربية أو الفرنسية مع الإيموجي والهاشتاغات..." oninput="updateSocialPreview()">${escapeHTML(post ? (post.caption || '') : '')}</textarea>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px;font-size:12px;">
+              <span id="social-char-counter" style="font-weight:700;color:var(--text-muted);">0 / 2200 حرف (حد إنستغرام)</span>
+              <span id="social-hashtag-warn" style="font-weight:700;color:var(--text-muted);">0 هاشتاغ</span>
+            </div>
+          </div>
+
+          <!-- 3. CAPTION PREVIEW (DIRECTLY UNDER CAPTION) -->
+          <div class="settings-section-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+              <h3 class="settings-section-title" style="margin:0;"><i data-lucide="eye"></i> 3. معاينة المنشور المباشرة</h3>
+              <div class="analytics-tabs" style="margin:0;">
+                <button type="button" class="analytics-tab-btn active" id="prev-tab-fb" onclick="switchSocialPreviewTab('facebook')"><i class="fa-brands fa-facebook-f"></i> Facebook</button>
+                <button type="button" class="analytics-tab-btn" id="prev-tab-ig" onclick="switchSocialPreviewTab('instagram')"><i class="fa-brands fa-instagram"></i> Instagram</button>
+              </div>
+            </div>
+            <div id="social-live-preview-box" style="max-width:460px;margin:0 auto;border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden;box-shadow:var(--shadow-sm);"></div>
+          </div>
+
+          <!-- 4. SELECT PAGE -->
+          <div class="settings-section-card">
+            <h3 class="settings-section-title"><i data-lucide="share-2"></i> 4. اختيار الصفحة والمنصات</h3>
+            <div style="display:flex;flex-direction:column;gap:10px;">${pagesHtml}</div>
+          </div>
+
+          <!-- 5. FIRST COMMENT (OPTIONAL) -->
+          <div class="settings-section-card">
+            <h3 class="settings-section-title"><i data-lucide="message-square-plus"></i> 5. التعليق الأول (اختياري)</h3>
+            <textarea id="social-first-comment-inp" class="form-control" rows="2" dir="auto" placeholder="مثال: اقرأ التفاصيل الكاملة في الرابط: https://9sty.com/...">${escapeHTML(post ? (post.first_comment || '') : '')}</textarea>
+            <small style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:6px;">يُنشر تلقائياً كتعليق منفصل بعد نجاح نشر المنشور. اتركه فارغاً لعدم إرسال أي تعليق.</small>
+          </div>
+
+          <!-- 6. STATUS & SCHEDULING -->
+          <div class="settings-section-card">
+            <h3 class="settings-section-title"><i data-lucide="clock"></i> 6. حالة النشر والجدولة</h3>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:end;">
+              <div class="form-group" style="margin:0;">
+                <label>الحالة</label>
+                <select id="social-status-sel" class="form-control" onchange="toggleSocialScheduleInput()">
+                  <option value="draft" ${initStatus === 'draft' ? 'selected' : ''}>مسودة (Draft)</option>
+                  <option value="publish_now" ${initStatus === 'publish_now' ? 'selected' : ''}>نشر الآن (Publish now)</option>
+                  <option value="scheduled" ${initStatus === 'scheduled' ? 'selected' : ''}>مجدول (Scheduled)</option>
+                  <option value="pending" ${initStatus === 'pending' ? 'selected' : ''}>بانتظار الموافقة (Pending — لا يُنشر تلقائياً)</option>
+                </select>
+              </div>
+              <div class="form-group" id="social-schedule-wrap" style="margin:0;display:${initStatus === 'scheduled' ? 'block' : 'none'};">
+                <label>تاريخ ووقت النشر (توقيت الدار البيضاء — Africa/Casablanca)</label>
+                <input type="datetime-local" id="social-scheduled-inp" class="form-control" style="direction:ltr;" value="${escapeHTML(post ? (post.scheduled_local || '') : '')}">
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:12px;border-top:1px solid var(--border);">
+            <button type="button" class="btn btn-secondary" onclick="loadSection('socialposts')">إلغاء</button>
+            <button type="submit" id="social-save-btn" class="btn"><i data-lucide="save"></i> حفظ المنشور</button>
+          </div>
+        </form>
+      </div>`;
+
+    // Drag & Drop handlers
+    const dz = document.getElementById('social-dropzone');
+    if (dz) {
+      dz.addEventListener('dragover', e => { e.preventDefault(); dz.style.borderColor = 'var(--brand-600)'; });
+      dz.addEventListener('dragleave', () => { dz.style.borderColor = 'var(--border-strong)'; });
+      dz.addEventListener('drop', e => {
+        e.preventDefault();
+        dz.style.borderColor = 'var(--border-strong)';
+        if (e.dataTransfer && e.dataTransfer.files) handleSocialMediaUpload(e.dataTransfer.files);
+      });
+    }
+
+    renderSocialMediaList();
+    updateSocialPreview();
+    refreshIcons();
+  }).catch(() => {
+    area.innerHTML = '<div class="error-msg">تعذّر تحميل محرر المنشور</div>';
+  });
+}
+
+function toggleSocialScheduleInput() {
+  const sel = document.getElementById('social-status-sel');
+  const wrap = document.getElementById('social-schedule-wrap');
+  if (wrap && sel) wrap.style.display = sel.value === 'scheduled' ? 'block' : 'none';
+}
+
+function switchSocialPreviewTab(tab) {
+  socialEditorState.previewTab = tab;
+  document.getElementById('prev-tab-fb')?.classList.toggle('active', tab === 'facebook');
+  document.getElementById('prev-tab-ig')?.classList.toggle('active', tab === 'instagram');
+  updateSocialPreview();
+}
+
+function renderSocialMediaList() {
+  const box = document.getElementById('social-media-list');
+  if (!box) return;
+  const list = socialEditorState.media || [];
+  if (!list.length) {
+    box.innerHTML = '<div style="font-size:12px;color:var(--text-faint);">لم يتم اختيار أي وسائط بعد.</div>';
+    return;
+  }
+  box.innerHTML = list.map((m, idx) => `
+    <div style="position:relative;width:110px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface);">
+      ${m.media_type === 'video'
+        ? `<div style="height:86px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:22px;"><i class="fa-solid fa-film"></i></div>`
+        : `<img src="${escapeHTML(m.public_url)}" alt="" style="width:100%;height:86px;object-fit:cover;display:block;">`}
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:4px;background:var(--surface-2);font-size:11px;">
+        <button type="button" class="act-btn" style="width:22px;height:22px;" onclick="moveSocialMedia(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="تقديم">▶</button>
+        <span style="font-weight:800;">${idx + 1}</span>
+        <button type="button" class="act-btn" style="width:22px;height:22px;" onclick="moveSocialMedia(${idx}, 1)" ${idx === list.length - 1 ? 'disabled' : ''} title="تأخير">◀</button>
+        <button type="button" class="act-btn del" style="width:22px;height:22px;" onclick="removeSocialMedia(${idx})" title="إزالة">×</button>
+      </div>
+    </div>`).join('');
+}
+
+function moveSocialMedia(idx, delta) {
+  const arr = socialEditorState.media;
+  const next = idx + delta;
+  if (next < 0 || next >= arr.length) return;
+  const tmp = arr[idx];
+  arr[idx] = arr[next];
+  arr[next] = tmp;
+  renderSocialMediaList();
+  updateSocialPreview();
+}
+
+function removeSocialMedia(idx) {
+  socialEditorState.media.splice(idx, 1);
+  renderSocialMediaList();
+  updateSocialPreview();
+}
+
+function handleSocialMediaUpload(fileList) {
+  if (!fileList || !fileList.length) return;
+  if (socialEditorState.media.length + fileList.length > 10) {
+    showToast('الحد الأقصى هو 10 وسائط للكاروسيل', 'error');
+    return;
+  }
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  Array.from(fileList).forEach(f => fd.append('files[]', f));
+  showToast('جارٍ رفع الوسائط...', 'info');
+  fetch('api.php?action=social_upload_media', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (d.media && d.media.length) {
+        socialEditorState.media = socialEditorState.media.concat(d.media);
+        renderSocialMediaList();
+        updateSocialPreview();
+      }
+      if (d.errors && d.errors.length) {
+        showToast(d.errors.join(' | '), 'error');
+      } else if (d.success) {
+        showToast('تم رفع الوسائط بنجاح', 'success');
+      }
+    })
+    .catch(() => showToast('خطأ أثناء رفع الوسائط', 'error'));
+}
+
+function openSocialMediaLibraryModal() {
+  document.getElementById('modal-social-library')?.remove();
+  const modal = document.createElement('div');
+  modal.id = 'modal-social-library';
+  modal.style.cssText = 'position:fixed;inset:0;background:rgba(15,29,46,.65);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+  modal.innerHTML = `
+    <div class="card" style="width:100%;max-width:720px;max-height:85vh;display:flex;flex-direction:column;padding:18px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <h3 style="margin:0;font-size:16px;">مكتبة صور الموقع</h3>
+        <button type="button" class="act-btn" onclick="document.getElementById('modal-social-library').remove()">×</button>
+      </div>
+      <div id="social-lib-grid" style="overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:10px;padding:4px;">
+        <div class="loader-shimmer" style="height:100px;grid-column:1/-1;"></div>
+      </div>
+    </div>`;
+  document.body.appendChild(modal);
+
+  fetch('api.php?action=social_media_library')
+    .then(r => r.json())
+    .then(d => {
+      const grid = document.getElementById('social-lib-grid');
+      if (!grid) return;
+      const items = (d && d.items) || [];
+      if (!items.length) {
+        grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:30px;">لا توجد صور في المكتبة</div>';
+        return;
+      }
+      grid.innerHTML = items.map(it => `
+        <div onclick="pickSocialLibraryItem('${escapeJS(it.name)}')" style="cursor:pointer;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface-2);">
+          <img src="${escapeHTML(it.url)}" alt="" loading="lazy" style="width:100%;height:96px;object-fit:cover;display:block;">
+        </div>`).join('');
+    });
+}
+
+function pickSocialLibraryItem(name) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('name', name);
+  fetch('api.php?action=social_pick_library_media', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      if (!d.success || !d.media) { showToast(d.message || 'تعذر الاختيار', 'error'); return; }
+      socialEditorState.media.push(d.media);
+      renderSocialMediaList();
+      updateSocialPreview();
+      document.getElementById('modal-social-library')?.remove();
+      showToast('تمت إضافة الصورة من المكتبة', 'success');
+    });
+}
+
+function updateSocialPreview() {
+  const caption = document.getElementById('social-caption-inp')?.value || '';
+  const charEl = document.getElementById('social-char-counter');
+  const hashEl = document.getElementById('social-hashtag-warn');
+  const previewBox = document.getElementById('social-live-preview-box');
+
+  const len = caption.length;
+  if (charEl) {
+    charEl.textContent = `${len} / 2200 حرف (حد إنستغرام)`;
+    charEl.style.color = len > 2200 ? '#dc2626' : (len > 1900 ? '#d97706' : 'var(--text-muted)');
+  }
+  const hashtags = (caption.match(/#[\p{L}\p{N}_]+/gu) || []).length;
+  if (hashEl) {
+    hashEl.textContent = hashtags > 30 ? `⚠️ ${hashtags} هاشتاغ (الحد الأقصى لإنستغرام 30!)` : `${hashtags} هاشتاغ`;
+    hashEl.style.color = hashtags > 30 ? '#dc2626' : 'var(--text-muted)';
+  }
+
+  if (!previewBox) return;
+  const firstAcc = socialEditorState.accounts[0] || { page_name: '9sty.com', ig_username: '9sty_news', page_picture: '' };
+  const isIg = socialEditorState.previewTab === 'instagram';
+  const mediaList = socialEditorState.media || [];
+  const firstMedia = mediaList[0] || null;
+
+  const mediaHtml = firstMedia
+    ? (firstMedia.media_type === 'video'
+        ? `<div style="height:240px;background:#0f1d2e;color:#f1d025;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;"><i class="fa-solid fa-play-circle" style="font-size:38px;"></i><span style="font-size:12px;">معاينة فيديو / Reel</span></div>`
+        : `<div style="position:relative;"><img src="${escapeHTML(firstMedia.public_url)}" alt="" style="width:100%;max-height:360px;object-fit:cover;display:block;">${mediaList.length > 1 ? `<span style="position:absolute;top:10px;left:10px;background:rgba(15,29,46,.82);color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;font-weight:700;">1 / ${mediaList.length}</span>` : ''}</div>`)
+    : '<div style="height:140px;background:var(--surface-2);display:grid;place-items:center;color:var(--text-faint);font-size:12.5px;">لا توجد وسائط محددة</div>';
+
+  const safeCaptionHtml = caption
+    ? escapeHTML(caption).replace(/\r?\n/g, '<br>')
+    : '<span style="color:var(--text-faint);">سيظهر نص المنشور هنا كما سيراه المتابعون...</span>';
+
+  if (isIg) {
+    previewBox.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);">
+        ${firstAcc.page_picture ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;">` : '<div style="width:32px;height:32px;border-radius:50%;background:#E4405F;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-instagram"></i></div>'}
+        <strong style="font-size:13px;direction:ltr;">@${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
+      </div>
+      ${mediaHtml}
+      <div style="padding:12px 14px;font-size:13.5px;line-height:1.6;" dir="auto">
+        <strong style="direction:ltr;margin-left:6px;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
+        ${safeCaptionHtml}
+      </div>`;
+  } else {
+    previewBox.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;padding:12px 14px;">
+        ${firstAcc.page_picture ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:38px;height:38px;border-radius:50%;object-fit:cover;">` : '<div style="width:38px;height:38px;border-radius:50%;background:#1877F2;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-facebook-f"></i></div>'}
+        <div>
+          <div style="font-weight:800;font-size:13.5px;">${escapeHTML(firstAcc.page_name)}</div>
+          <div style="font-size:11px;color:var(--text-faint);">الآن • <i class="fa-solid fa-earth-africa"></i></div>
+        </div>
+      </div>
+      <div style="padding:0 14px 12px;font-size:14px;line-height:1.65;" dir="auto">${safeCaptionHtml}</div>
+      ${mediaHtml}`;
+  }
+}
+
+function submitSocialPost(e) {
+  e.preventDefault();
+  const caption = document.getElementById('social-caption-inp')?.value || '';
+  const firstComment = document.getElementById('social-first-comment-inp')?.value || '';
+  const status = document.getElementById('social-status-sel')?.value || 'draft';
+  const scheduledAt = document.getElementById('social-scheduled-inp')?.value || '';
+  const targets = Array.from(document.querySelectorAll('.sp-target-cb:checked')).map(cb => ({
+    account_id: Number(cb.dataset.accountId),
+    platform: cb.dataset.platform
+  }));
+  const mediaIds = (socialEditorState.media || []).map(m => Number(m.id));
+
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  if (socialEditorState.id) fd.append('id', String(socialEditorState.id));
+  fd.append('caption', caption);
+  fd.append('first_comment', firstComment);
+  fd.append('status', status);
+  fd.append('scheduled_at', scheduledAt);
+  fd.append('media_ids', JSON.stringify(mediaIds));
+  fd.append('targets', JSON.stringify(targets));
+
+  const btn = document.getElementById('social-save-btn');
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'جارٍ الحفظ...';
+
+  fetch('api.php?action=social_save_post', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+      refreshIcons();
+      if (!d.success) { showToast(d.message || 'تعذر الحفظ', 'error'); return; }
+      showToast(d.message || 'تم الحفظ بنجاح', 'success');
+      loadSection('socialposts');
+    })
+    .catch(() => { btn.disabled = false; btn.innerHTML = orig; refreshIcons(); showToast('خطأ في الاتصال', 'error'); });
+}
+
+function socialDuplicatePost(id) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  fetch('api.php?action=social_duplicate_post', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم التكرار', d.success ? 'success' : 'error');
+      if (d.success) renderSocialPosts(document.getElementById('main-content'), 1);
+    });
+}
+
+function socialApprovePost(id) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  fetch('api.php?action=social_approve_post', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تمت الموافقة', d.success ? 'success' : 'error');
+      renderSocialPosts(document.getElementById('main-content'), socialPostsState.page);
+    });
+}
+
+function socialPublishNow(id, retryOnly = false) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  if (retryOnly) fd.append('retry_failed_only', '1');
+  showToast('جارٍ إرسال المنشور إلى Meta...', 'info');
+  fetch('api.php?action=social_publish_post', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || (d.success ? 'تم النشر' : 'تعذر النشر'), d.success ? 'success' : 'error');
+      renderSocialPosts(document.getElementById('main-content'), socialPostsState.page);
+    })
+    .catch(() => showToast('خطأ في الاتصال', 'error'));
+}
+
+function socialRetryComment(targetId) {
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('target_id', String(targetId));
+  fetch('api.php?action=social_retry_comment', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تمت إعادة المحاولة', d.success ? 'success' : 'error');
+      renderSocialPosts(document.getElementById('main-content'), socialPostsState.page);
+    });
+}
+
+function socialDeletePost(id) {
+  if (!confirm('هل تريد حذف هذا المنشور من لوحة التحكم؟\n\nملاحظة: الحذف هنا لا يحذف المنشور من فيسبوك أو إنستغرام إذا كان قد نُشر بالفعل.')) return;
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('id', String(id));
+  fetch('api.php?action=social_delete_post', { method: 'POST', headers: { 'X-CSRF-Token': getCsrfToken() }, body: fd })
+    .then(r => r.json())
+    .then(d => {
+      showToast(d.message || 'تم الحذف', d.success ? 'success' : 'error');
+      renderSocialPosts(document.getElementById('main-content'), socialPostsState.page);
+    });
 }
 
 // ---------- Email Subscribers & Commenters ----------

@@ -5093,6 +5093,468 @@ case 'empty_trash':
             echo json_encode(['success' => true, 'message' => 'تم فصل الحساب بنجاح مع الاحتفاظ بسجل المنشورات السابقة.']);
             break;
 
+        // ================= SOCIAL POSTS CRUD & MEDIA (PHASE 2) =================
+        case 'social_list_posts':
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+
+            $page = max(1, (int) ($_GET['page'] ?? 1));
+            $perPage = max(1, min(50, (int) ($_GET['per_page'] ?? 20)));
+            $offset = ($page - 1) * $perPage;
+            $status = trim((string) ($_GET['status'] ?? ''));
+            $accountId = (int) ($_GET['account_id'] ?? 0);
+            $search = trim((string) ($_GET['search'] ?? ''));
+
+            $where = ['p.deleted_at IS NULL'];
+            $params = [];
+            if ($status !== '' && in_array($status, ['draft', 'pending', 'scheduled', 'publishing', 'published', 'partial', 'failed'], true)) {
+                $where[] = 'p.status = ?';
+                $params[] = $status;
+            }
+            if ($accountId > 0) {
+                $where[] = 'EXISTS (SELECT 1 FROM social_post_targets t WHERE t.post_id = p.id AND t.account_id = ?)';
+                $params[] = $accountId;
+            }
+            if ($search !== '') {
+                $where[] = '(p.caption LIKE ? OR p.first_comment LIKE ?)';
+                $like = '%' . $search . '%';
+                $params[] = $like;
+                $params[] = $like;
+            }
+            $wSql = implode(' AND ', $where);
+
+            $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM social_posts p WHERE $wSql");
+            $cntStmt->execute($params);
+            $total = (int) $cntStmt->fetchColumn();
+
+            $stmt = $pdo->prepare("
+                SELECT p.id, p.caption, p.first_comment, p.status, p.scheduled_at, p.published_at,
+                       p.source, p.created_at,
+                       (SELECT m.public_url FROM social_post_media m WHERE m.post_id = p.id ORDER BY m.sort_order ASC, m.id ASC LIMIT 1) AS thumb_url,
+                       (SELECT m.media_type FROM social_post_media m WHERE m.post_id = p.id ORDER BY m.sort_order ASC, m.id ASC LIMIT 1) AS thumb_type,
+                       (SELECT COUNT(*) FROM social_post_media m WHERE m.post_id = p.id) AS media_count
+                FROM social_posts p
+                WHERE $wSql
+                ORDER BY p.id DESC
+                LIMIT $perPage OFFSET $offset
+            ");
+            $stmt->execute($params);
+            $posts = $stmt->fetchAll();
+
+            $postIds = array_map(static fn($r) => (int) $r['id'], $posts);
+            $targetsByPost = [];
+            if (!empty($postIds)) {
+                $ph = implode(',', array_fill(0, count($postIds), '?'));
+                $tStmt = $pdo->prepare("
+                    SELECT t.id, t.post_id, t.account_id, t.platform, t.status, t.remote_post_id, t.permalink,
+                           t.comment_status, t.comment_error, t.last_error, t.published_at,
+                           a.page_name, a.ig_username
+                    FROM social_post_targets t
+                    LEFT JOIN social_accounts a ON a.id = t.account_id
+                    WHERE t.post_id IN ($ph)
+                    ORDER BY t.id ASC
+                ");
+                $tStmt->execute($postIds);
+                foreach ($tStmt->fetchAll() as $tr) {
+                    $targetsByPost[(int) $tr['post_id']][] = $tr;
+                }
+            }
+
+            $tzCasa = new DateTimeZone('Africa/Casablanca');
+            $tzUtc = new DateTimeZone('UTC');
+            foreach ($posts as &$p) {
+                $p['targets'] = $targetsByPost[(int) $p['id']] ?? [];
+                $p['scheduled_casa'] = null;
+                if (!empty($p['scheduled_at'])) {
+                    try {
+                        $dt = new DateTimeImmutable((string) $p['scheduled_at'], $tzUtc);
+                        $p['scheduled_casa'] = $dt->setTimezone($tzCasa)->format('Y-m-d H:i');
+                    } catch (Throwable $e) {
+                        $p['scheduled_casa'] = (string) $p['scheduled_at'];
+                    }
+                }
+            }
+            unset($p);
+
+            $accounts = $pdo->query("
+                SELECT id, page_id, page_name, page_picture, ig_user_id, ig_username, is_enabled
+                FROM social_accounts
+                WHERE disconnected_at IS NULL
+                ORDER BY id DESC
+            ")->fetchAll();
+
+            echo json_encode([
+                'success' => true,
+                'posts' => $posts,
+                'accounts' => $accounts,
+                'pagination' => [
+                    'page' => $page,
+                    'per_page' => $perPage,
+                    'total' => $total,
+                    'total_pages' => max(1, (int) ceil($total / $perPage)),
+                ],
+            ]);
+            break;
+
+        case 'social_get_post':
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = (int) ($_GET['id'] ?? 0);
+            $st = $pdo->prepare("SELECT * FROM social_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $st->execute([$id]);
+            $post = $st->fetch();
+            if (!$post) {
+                echo json_encode(['success' => false, 'message' => 'المنشور غير موجود.']);
+                break;
+            }
+            $mStmt = $pdo->prepare("
+                SELECT id, file_path, public_url, jpeg_public_url, media_type, mime_type, width, height, file_size, sort_order
+                FROM social_post_media
+                WHERE post_id = ?
+                ORDER BY sort_order ASC, id ASC
+            ");
+            $mStmt->execute([$id]);
+            $post['media'] = $mStmt->fetchAll();
+
+            $tStmt = $pdo->prepare("
+                SELECT id, account_id, platform, status, remote_post_id, permalink, comment_status, comment_error, last_error
+                FROM social_post_targets
+                WHERE post_id = ?
+                ORDER BY id ASC
+            ");
+            $tStmt->execute([$id]);
+            $post['targets'] = $tStmt->fetchAll();
+
+            $post['scheduled_local'] = '';
+            if (!empty($post['scheduled_at'])) {
+                try {
+                    $dt = new DateTimeImmutable((string) $post['scheduled_at'], new DateTimeZone('UTC'));
+                    $post['scheduled_local'] = $dt->setTimezone(new DateTimeZone('Africa/Casablanca'))->format('Y-m-d\TH:i');
+                } catch (Throwable $e) {
+                }
+            }
+
+            echo json_encode(['success' => true, 'post' => $post]);
+            break;
+
+        case 'social_upload_media':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/MediaManager.php';
+            meta_social_ensure_tables($pdo);
+
+            $mgr = new MetaSocialMediaManager($pdo);
+            $uploaded = [];
+            $errors = [];
+
+            if (!empty($_FILES['files'])) {
+                $f = $_FILES['files'];
+                $count = is_array($f['name']) ? count($f['name']) : 1;
+                for ($i = 0; $i < min(10, $count); $i++) {
+                    $single = is_array($f['name']) ? [
+                        'name' => $f['name'][$i],
+                        'type' => $f['type'][$i],
+                        'tmp_name' => $f['tmp_name'][$i],
+                        'error' => $f['error'][$i],
+                        'size' => $f['size'][$i],
+                    ] : $f;
+                    try {
+                        $uploaded[] = $mgr->uploadFromFile($single);
+                    } catch (Throwable $ex) {
+                        $errors[] = ($single['name'] ?? 'file') . ': ' . $ex->getMessage();
+                    }
+                }
+            } elseif (!empty($_FILES['file'])) {
+                try {
+                    $uploaded[] = $mgr->uploadFromFile($_FILES['file']);
+                } catch (Throwable $ex) {
+                    $errors[] = $ex->getMessage();
+                }
+            } else {
+                echo json_encode(['success' => false, 'message' => 'لم يتم إرسال أي ملف.']);
+                break;
+            }
+
+            echo json_encode([
+                'success' => count($uploaded) > 0,
+                'media' => $uploaded,
+                'errors' => $errors,
+                'message' => count($uploaded) > 0 ? 'تم رفع الوسائط بنجاح.' : implode(' | ', $errors),
+            ]);
+            break;
+
+        case 'social_media_library':
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/MediaManager.php';
+            meta_social_ensure_tables($pdo);
+            $mgr = new MetaSocialMediaManager($pdo);
+            echo json_encode(['success' => true, 'items' => $mgr->listCmsLibrary(60)]);
+            break;
+
+        case 'social_pick_library_media':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/MediaManager.php';
+            meta_social_ensure_tables($pdo);
+            $name = trim((string) ($_POST['name'] ?? ''));
+            try {
+                $mgr = new MetaSocialMediaManager($pdo);
+                $media = $mgr->importExistingCmsFile($name);
+                echo json_encode(['success' => true, 'media' => $media]);
+            } catch (Throwable $ex) {
+                echo json_encode(['success' => false, 'message' => $ex->getMessage()]);
+            }
+            break;
+
+        case 'social_save_post':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = !empty($_POST['id']) ? (int) $_POST['id'] : null;
+            $caption = trim((string) ($_POST['caption'] ?? ''));
+            $firstComment = trim((string) ($_POST['first_comment'] ?? ''));
+            $requestedStatus = trim((string) ($_POST['status'] ?? 'draft'));
+            $scheduledLocal = trim((string) ($_POST['scheduled_at'] ?? ''));
+
+            $mediaIdsRaw = $_POST['media_ids'] ?? '[]';
+            $mediaIds = is_array($mediaIdsRaw) ? $mediaIdsRaw : (json_decode((string) $mediaIdsRaw, true) ?: []);
+            $mediaIds = array_values(array_unique(array_filter(array_map('intval', (array) $mediaIds), static fn($v) => $v > 0)));
+
+            $targetsRaw = $_POST['targets'] ?? '[]';
+            $targets = is_array($targetsRaw) ? $targetsRaw : (json_decode((string) $targetsRaw, true) ?: []);
+
+            if (count($mediaIds) > 10) {
+                echo json_encode(['success' => false, 'message' => 'الحد الأقصى للكاروسيل هو 10 وسائط.']);
+                break;
+            }
+
+            // Validate media mix: either 1 video OR 1..10 images (or 0 media for FB text-only if no IG target)
+            $mediaTypes = [];
+            if (!empty($mediaIds)) {
+                $ph = implode(',', array_fill(0, count($mediaIds), '?'));
+                $mChk = $pdo->prepare("SELECT id, media_type FROM social_post_media WHERE id IN ($ph)");
+                $mChk->execute($mediaIds);
+                foreach ($mChk->fetchAll() as $mr) {
+                    $mediaTypes[(int) $mr['id']] = (string) $mr['media_type'];
+                }
+                $videoCount = count(array_filter($mediaTypes, static fn($t) => $t === 'video'));
+                if ($videoCount > 1 || ($videoCount === 1 && count($mediaIds) > 1)) {
+                    echo json_encode(['success' => false, 'message' => 'يمكنك رفع فيديو واحد فقط أو صور (حتى 10 صور للكاروسيل) بدون خلط فيديو مع صور.']);
+                    break;
+                }
+            }
+
+            $validTargets = [];
+            $hasIgTarget = false;
+            foreach ((array) $targets as $t) {
+                if (!is_array($t)) continue;
+                $accId = (int) ($t['account_id'] ?? 0);
+                $plat = strtolower(trim((string) ($t['platform'] ?? '')));
+                if ($accId > 0 && in_array($plat, ['facebook', 'instagram'], true)) {
+                    $validTargets[$accId . ':' . $plat] = ['account_id' => $accId, 'platform' => $plat];
+                    if ($plat === 'instagram') {
+                        $hasIgTarget = true;
+                    }
+                }
+            }
+            if (empty($validTargets)) {
+                echo json_encode(['success' => false, 'message' => 'يرجى اختيار صفحة ومنصة واحدة على الأقل للنشر.']);
+                break;
+            }
+            if ($hasIgTarget && empty($mediaIds)) {
+                echo json_encode(['success' => false, 'message' => 'النشر على إنستغرام يتطلب صورة أو فيديو واحد على الأقل.']);
+                break;
+            }
+            if ($hasIgTarget && mb_strlen($caption, 'UTF-8') > 2200) {
+                echo json_encode(['success' => false, 'message' => 'نص إنستغرام يتجاوز الحد الأقصى (2200 حرف).']);
+                break;
+            }
+
+            // Convert Africa/Casablanca scheduled time -> UTC and validate future only
+            $scheduledUtc = null;
+            if ($requestedStatus === 'scheduled') {
+                if ($scheduledLocal === '') {
+                    echo json_encode(['success' => false, 'message' => 'يرجى تحديد تاريخ ووقت الجدولة (توقيت الدار البيضاء).']);
+                    break;
+                }
+                try {
+                    $dtCasa = new DateTimeImmutable($scheduledLocal, new DateTimeZone('Africa/Casablanca'));
+                    $nowUtc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+                    $dtUtc = $dtCasa->setTimezone(new DateTimeZone('UTC'));
+                    if ($dtUtc <= $nowUtc) {
+                        echo json_encode(['success' => false, 'message' => 'وقت الجدولة يجب أن يكون في المستقبل.']);
+                        break;
+                    }
+                    $scheduledUtc = $dtUtc->format('Y-m-d H:i:s');
+                } catch (Throwable $e) {
+                    echo json_encode(['success' => false, 'message' => 'صيغة تاريخ الجدولة غير صالحة.']);
+                    break;
+                }
+            }
+
+            $publishNow = ($requestedStatus === 'publish_now');
+            $dbStatus = match ($requestedStatus) {
+                'pending'     => 'pending',
+                'scheduled'   => 'scheduled',
+                'publish_now' => 'publishing',
+                default       => 'draft',
+            };
+
+            $adminId = (int) ($_SESSION['admin_user_id'] ?? 1);
+            $pdo->beginTransaction();
+            try {
+                if ($id) {
+                    $upd = $pdo->prepare("
+                        UPDATE social_posts
+                        SET caption = ?, first_comment = ?, status = ?, scheduled_at = ?
+                        WHERE id = ? AND deleted_at IS NULL
+                    ");
+                    $upd->execute([$caption, $firstComment !== '' ? $firstComment : null, $dbStatus, $scheduledUtc, $id]);
+                    $postId = $id;
+                    $pdo->prepare("UPDATE social_post_media SET post_id = NULL WHERE post_id = ?")->execute([$postId]);
+                    $pdo->prepare("DELETE FROM social_post_targets WHERE post_id = ? AND status != 'published'")->execute([$postId]);
+                } else {
+                    $ins = $pdo->prepare("
+                        INSERT INTO social_posts (caption, first_comment, status, scheduled_at, created_by, source)
+                        VALUES (?, ?, ?, ?, ?, 'dashboard')
+                    ");
+                    $ins->execute([$caption, $firstComment !== '' ? $firstComment : null, $dbStatus, $scheduledUtc, $adminId]);
+                    $postId = (int) $pdo->lastInsertId();
+                }
+
+                // Link & order media
+                $linkMedia = $pdo->prepare("UPDATE social_post_media SET post_id = ?, sort_order = ? WHERE id = ?");
+                foreach ($mediaIds as $ord => $mid) {
+                    $linkMedia->execute([$postId, $ord, $mid]);
+                }
+
+                // Upsert targets
+                $insTarget = $pdo->prepare("
+                    INSERT IGNORE INTO social_post_targets (post_id, account_id, platform, status, comment_status)
+                    VALUES (?, ?, ?, 'pending', ?)
+                ");
+                $initCommentStatus = $firstComment !== '' ? 'pending' : 'none';
+                foreach ($validTargets as $vt) {
+                    $insTarget->execute([$postId, $vt['account_id'], $vt['platform'], $initCommentStatus]);
+                }
+
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                $pdo->rollBack();
+                throw $ex;
+            }
+
+            // If Publish Now was requested and Phase 3 engine exists, execute immediately; otherwise mark ready
+            $publishReport = null;
+            if ($publishNow) {
+                if (file_exists(__DIR__ . '/../meta-social/MetaPublisherService.php')) {
+                    require_once __DIR__ . '/../meta-social/MetaPublisherService.php';
+                    $svc = new MetaPublisherService($pdo);
+                    $publishReport = $svc->publishPost($postId);
+                } else {
+                    $pdo->prepare("UPDATE social_posts SET status = 'pending' WHERE id = ?")->execute([$postId]);
+                    $publishReport = ['note' => 'تم حفظ المنشور بنجاح. سيتم تفعيل النشر الفعلي في المرحلة 3 (محرك النشر).'];
+                }
+            }
+
+            echo json_encode([
+                'success' => true,
+                'id' => $postId,
+                'publish_report' => $publishReport,
+                'message' => $publishNow
+                    ? ($publishReport['message'] ?? $publishReport['note'] ?? 'تم إرسال المنشور للنشر.')
+                    : 'تم حفظ المنشور بنجاح.',
+            ]);
+            break;
+
+        case 'social_duplicate_post':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+
+            $id = (int) ($_POST['id'] ?? 0);
+            $st = $pdo->prepare("SELECT * FROM social_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $st->execute([$id]);
+            $orig = $st->fetch();
+            if (!$orig) {
+                echo json_encode(['success' => false, 'message' => 'المنشور غير موجود.']);
+                break;
+            }
+
+            $pdo->beginTransaction();
+            try {
+                $ins = $pdo->prepare("
+                    INSERT INTO social_posts (caption, first_comment, status, scheduled_at, created_by, source)
+                    VALUES (?, ?, 'draft', NULL, ?, 'dashboard')
+                ");
+                $ins->execute([$orig['caption'], $orig['first_comment'], (int) ($_SESSION['admin_user_id'] ?? 1)]);
+                $newId = (int) $pdo->lastInsertId();
+
+                // Clone media rows referencing the same stored files
+                $mRows = $pdo->prepare("SELECT * FROM social_post_media WHERE post_id = ? ORDER BY sort_order ASC");
+                $mRows->execute([$id]);
+                $insM = $pdo->prepare("
+                    INSERT INTO social_post_media (post_id, file_path, public_url, jpeg_path, jpeg_public_url, media_type, mime_type, width, height, file_size, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ");
+                foreach ($mRows->fetchAll() as $m) {
+                    $insM->execute([$newId, $m['file_path'], $m['public_url'], $m['jpeg_path'], $m['jpeg_public_url'], $m['media_type'], $m['mime_type'], $m['width'], $m['height'], $m['file_size'], $m['sort_order']]);
+                }
+
+                // Clone targets
+                $tRows = $pdo->prepare("SELECT account_id, platform FROM social_post_targets WHERE post_id = ?");
+                $tRows->execute([$id]);
+                $insT = $pdo->prepare("INSERT INTO social_post_targets (post_id, account_id, platform, status, comment_status) VALUES (?, ?, ?, 'pending', ?)");
+                $cStat = !empty($orig['first_comment']) ? 'pending' : 'none';
+                foreach ($tRows->fetchAll() as $t) {
+                    $insT->execute([$newId, $t['account_id'], $t['platform'], $cStat]);
+                }
+                $pdo->commit();
+                echo json_encode(['success' => true, 'id' => $newId, 'message' => 'تم تكرار المنشور كمسودة جديدة.']);
+            } catch (Throwable $ex) {
+                $pdo->rollBack();
+                throw $ex;
+            }
+            break;
+
+        case 'social_approve_post':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $id = (int) ($_POST['id'] ?? 0);
+            $st = $pdo->prepare("SELECT id, status, scheduled_at FROM social_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $st->execute([$id]);
+            $p = $st->fetch();
+            if (!$p) {
+                echo json_encode(['success' => false, 'message' => 'المنشور غير موجود.']);
+                break;
+            }
+            $hasFutureSched = !empty($p['scheduled_at']) && strtotime((string) $p['scheduled_at'] . ' UTC') > time();
+            if ($hasFutureSched) {
+                $pdo->prepare("UPDATE social_posts SET status = 'scheduled' WHERE id = ?")->execute([$id]);
+                echo json_encode(['success' => true, 'message' => 'تمت الموافقة وجدولة المنشور بنجاح.']);
+            } elseif (file_exists(__DIR__ . '/../meta-social/MetaPublisherService.php')) {
+                require_once __DIR__ . '/../meta-social/MetaPublisherService.php';
+                $svc = new MetaPublisherService($pdo);
+                $res = $svc->publishPost($id);
+                echo json_encode(['success' => !empty($res['ok']), 'message' => $res['message'] ?? 'تمت الموافقة والنشر.']);
+            } else {
+                $pdo->prepare("UPDATE social_posts SET status = 'draft' WHERE id = ?")->execute([$id]);
+                echo json_encode(['success' => true, 'message' => 'تمت الموافقة على المنشور (سيُفعَّل النشر التلقائي في المرحلة 3).']);
+            }
+            break;
+
+        case 'social_delete_post':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $id = (int) ($_POST['id'] ?? 0);
+            $pdo->prepare("UPDATE social_posts SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL")->execute([$id]);
+            echo json_encode(['success' => true, 'message' => 'تم حذف المنشور من لوحة التحكم (لم يُحذف من فيسبوك أو إنستغرام).']);
+            break;
+
         default:
             echo json_encode(['success' => false, 'message' => 'الطلب غير معروف.']);
             break;

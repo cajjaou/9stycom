@@ -263,6 +263,10 @@ $themeCssVars = function_exists('ja_theme_css_vars') ? ja_theme_css_vars() : [];
                 <span class="nav-icon"><i data-lucide="zap"></i></span>
                 <span>المنشورات القصيرة</span>
               </a>
+              <a class="nav-item" id="menu-socialposts" href="/dashbarod/social" onclick="event.preventDefault(); loadSection('socialposts')">
+                <span class="nav-icon"><i data-lucide="send"></i></span>
+                <span>منشورات فيسبوك وإنستغرام</span>
+              </a>
               <a class="nav-item" id="menu-categories" href="/dashbarod/categories" onclick="event.preventDefault(); loadSection('categories')">
                 <span class="nav-icon"><i data-lucide="folder-tree"></i></span>
                 <span>الأقسام</span>
