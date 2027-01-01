@@ -521,6 +521,140 @@ function mcp_all_tools_registry(): array
                 'properties' => new stdClass(),
             ],
         ],
+        // =================================================================
+        // Meta Social Publishing Tools (Facebook Pages & Instagram Business)
+        // =================================================================
+        [
+            'name' => 'list_social_accounts',
+            'required_scopes' => ['social:write'],
+            'description' => 'List connected Facebook Pages and linked Instagram Business accounts available for publishing. Never returns access tokens.',
+            'inputSchema' => [
+                'type' => 'object',
+                'properties' => [
+                    'include_disabled' => ['type' => 'boolean', 'description' => 'Include disabled (but still connected) accounts (default false)'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'upload_social_media',
+            'required_scopes' => ['social:write'],
+            'description' => 'Upload an image (JPEG/PNG/WebP up to 8MB; auto-converted to JPEG for Instagram) or video (MP4/MOV up to 100MB) from a public HTTPS URL (SSRF-protected) or base64 string. Returns a numeric media_id to pass into create_social_post or update_social_post.',
+            'inputSchema' => [
+                'type' => 'object',
+                'properties' => [
+                    'url' => ['type' => 'string', 'description' => 'Public HTTPS URL of the image or video to fetch'],
+                    'base64' => ['type' => 'string', 'description' => 'Base64-encoded file contents (or data: URI)'],
+                    'filename' => ['type' => 'string', 'description' => 'Optional original filename when using base64 (e.g. photo.jpg)'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'create_social_post',
+            'required_scopes' => ['social:write'],
+            'description' => 'Create a Facebook/Instagram social post. Defaults to status="pending" (waits for manual approval in the dashboard and is never auto-published). Only publishes or schedules when status="publish_now" or status="scheduled" is passed explicitly. Supports idempotency_key to prevent duplicates.',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['caption', 'targets'],
+                'properties' => [
+                    'caption' => ['type' => 'string', 'description' => 'Post caption supporting Arabic, French, line breaks, and emoji (max 2200 chars for Instagram)'],
+                    'media_ids' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'integer'],
+                        'maxItems' => 10,
+                        'description' => 'Ordered list of media_id values returned by upload_social_media (1 image, 1 video, or 2-10 images carousel)',
+                    ],
+                    'targets' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'integer'],
+                        'minItems' => 1,
+                        'description' => 'Array of connected social_accounts.id values from list_social_accounts',
+                    ],
+                    'platforms' => [
+                        'type' => 'array',
+                        'items' => ['type' => 'string', 'enum' => ['facebook', 'instagram']],
+                        'description' => 'Platforms to target for each account (defaults to ["facebook", "instagram"] when IG is linked, or ["facebook"] otherwise)',
+                    ],
+                    'first_comment' => ['type' => 'string', 'description' => 'Optional first comment published as a separate API call AFTER the post succeeds'],
+                    'status' => [
+                        'type' => 'string',
+                        'enum' => ['pending', 'draft', 'scheduled', 'publish_now'],
+                        'description' => 'Defaults to "pending" (manual approval). Set "scheduled" (with scheduled_at) or "publish_now" only when explicitly requested.',
+                    ],
+                    'scheduled_at' => ['type' => 'string', 'description' => 'Future date/time in Africa/Casablanca (YYYY-MM-DD HH:MM) or ISO-8601 with offset. Required when status="scheduled".'],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Optional unique key so repeated calls return the existing post without creating a duplicate'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'get_social_post',
+            'required_scopes' => ['social:write'],
+            'description' => 'Get full details of a social post including media, per-platform target statuses, remote permalinks, and first-comment status.',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => [
+                    'id' => ['type' => 'integer', 'description' => 'Numeric social_posts.id'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'list_social_posts',
+            'required_scopes' => ['social:write'],
+            'description' => 'List social posts with optional status, account_id, and source filters.',
+            'inputSchema' => [
+                'type' => 'object',
+                'properties' => [
+                    'status' => ['type' => 'string', 'enum' => ['draft', 'pending', 'scheduled', 'publishing', 'published', 'partial', 'failed']],
+                    'account_id' => ['type' => 'integer', 'description' => 'Filter by connected social_accounts.id'],
+                    'source' => ['type' => 'string', 'enum' => ['dashboard', 'mcp']],
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50, 'description' => 'Default 20'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'update_social_post',
+            'required_scopes' => ['social:write'],
+            'description' => 'Update an existing draft, pending, scheduled, or failed social post (cannot edit posts that are already published or currently publishing).',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => [
+                    'id' => ['type' => 'integer', 'description' => 'Numeric social_posts.id'],
+                    'caption' => ['type' => 'string'],
+                    'first_comment' => ['type' => 'string'],
+                    'media_ids' => ['type' => 'array', 'items' => ['type' => 'integer'], 'maxItems' => 10],
+                    'targets' => ['type' => 'array', 'items' => ['type' => 'integer'], 'minItems' => 1],
+                    'platforms' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['facebook', 'instagram']]],
+                    'status' => ['type' => 'string', 'enum' => ['pending', 'draft', 'scheduled']],
+                    'scheduled_at' => ['type' => 'string', 'description' => 'Future date/time in Africa/Casablanca or ISO-8601 (required if status="scheduled")'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'publish_social_post',
+            'required_scopes' => ['social:write'],
+            'description' => 'Immediately publish an existing social post (or retry failed targets only) to its configured Facebook/Instagram targets using the unified MetaPublisherService.',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => [
+                    'id' => ['type' => 'integer', 'description' => 'Numeric social_posts.id'],
+                    'retry_failed_only' => ['type' => 'boolean', 'description' => 'If true, only retry failed/processing targets without touching already published ones (default false)'],
+                ],
+            ],
+        ],
+        [
+            'name' => 'delete_social_post',
+            'required_scopes' => ['social:write'],
+            'description' => 'Soft-delete a social post from the 9sty dashboard. Does NOT delete already-published posts on Facebook or Instagram.',
+            'inputSchema' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => [
+                    'id' => ['type' => 'integer', 'description' => 'Numeric social_posts.id'],
+                ],
+            ],
+        ],
     ];
 }
 
@@ -1180,9 +1314,507 @@ function mcp_execute_tool(PDO $pdo, array $auth, string $name, array $args): arr
                 'top_promo_targets' => $agg,
             ];
 
+        // =================================================================
+        // Meta Social Publishing Tools
+        // =================================================================
+        case 'list_social_accounts':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $includeDisabled = !empty($args['include_disabled']);
+            $sql = "
+                SELECT id, page_id, page_name, page_picture, ig_user_id, ig_username, ig_picture,
+                       token_expires_at, token_status, token_error, is_enabled, last_tested_at
+                FROM social_accounts
+                WHERE disconnected_at IS NULL
+            " . ($includeDisabled ? "" : " AND is_enabled = 1") . "
+                ORDER BY id ASC
+            ";
+            $rows = $pdo->query($sql)->fetchAll();
+            $accounts = [];
+            foreach ($rows as $r) {
+                $accounts[] = [
+                    'id' => (int) $r['id'],
+                    'page_id' => $r['page_id'],
+                    'page_name' => $r['page_name'],
+                    'page_picture' => $r['page_picture'],
+                    'has_instagram' => !empty($r['ig_user_id']),
+                    'ig_user_id' => $r['ig_user_id'],
+                    'ig_username' => $r['ig_username'],
+                    'is_enabled' => (bool) $r['is_enabled'],
+                    'token_status' => $r['token_status'],
+                    'token_expires_at' => $r['token_expires_at'],
+                    'token_error' => $r['token_error'],
+                    'last_tested_at' => $r['last_tested_at'],
+                ];
+            }
+            mcp_audit_log($pdo, $auth, $name, null, 'READ', 200, ['count' => count($accounts)]);
+            return ['accounts' => $accounts, 'count' => count($accounts)];
+
+        case 'upload_social_media':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            require_once dirname(__DIR__) . '/meta-social/MediaManager.php';
+            meta_social_ensure_tables($pdo);
+
+            $url = trim((string) ($args['url'] ?? ''));
+            $b64 = trim((string) ($args['base64'] ?? ''));
+            $fname = trim((string) ($args['filename'] ?? 'upload.jpg'));
+            if ($url === '' && $b64 === '') {
+                throw new InvalidArgumentException('Provide either "url" (HTTPS) or "base64" to upload media.');
+            }
+            if ($url !== '' && $b64 !== '') {
+                throw new InvalidArgumentException('Provide only one of "url" or "base64", not both.');
+            }
+
+            $mgr = new MetaSocialMediaManager($pdo);
+            $uploaded = $url !== ''
+                ? $mgr->uploadFromUrl($url)
+                : $mgr->uploadFromBase64($b64, $fname !== '' ? $fname : 'upload.jpg');
+
+            mcp_audit_log($pdo, $auth, $name, (int) $uploaded['id'], 'CREATE', 201, ['media_type' => $uploaded['media_type']]);
+            return [
+                'media_id' => (int) $uploaded['id'],
+                'media_type' => $uploaded['media_type'],
+                'mime_type' => $uploaded['mime_type'],
+                'width' => $uploaded['width'],
+                'height' => $uploaded['height'],
+                'file_size' => $uploaded['file_size'],
+                'public_url' => $uploaded['public_url'],
+                'jpeg_public_url' => $uploaded['jpeg_public_url'],
+            ];
+
+        case 'create_social_post':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            require_once dirname(__DIR__) . '/meta-social/MetaPublisherService.php';
+            meta_social_ensure_tables($pdo);
+
+            $idempotencyKey = trim((string) ($args['idempotency_key'] ?? ''));
+            if ($idempotencyKey !== '') {
+                $idempotencyKey = substr($idempotencyKey, 0, 120);
+                $dupStmt = $pdo->prepare("SELECT id FROM social_posts WHERE idempotency_key = ? AND deleted_at IS NULL LIMIT 1");
+                $dupStmt->execute([$idempotencyKey]);
+                $existingId = (int) ($dupStmt->fetchColumn() ?: 0);
+                if ($existingId > 0) {
+                    $existingPost = mcp_fetch_social_post($pdo, $existingId);
+                    mcp_audit_log($pdo, $auth, $name, $existingId, 'READ', 200, ['deduplicated' => true]);
+                    return [
+                        'deduplicated' => true,
+                        'message' => 'A post with this idempotency_key already exists; returning existing post.',
+                        'post' => $existingPost,
+                    ];
+                }
+            }
+
+            $caption = trim((string) ($args['caption'] ?? ''));
+            $firstComment = trim((string) ($args['first_comment'] ?? ''));
+            $mediaIds = array_values(array_unique(array_filter(array_map('intval', is_array($args['media_ids'] ?? null) ? $args['media_ids'] : []), static fn($v) => $v > 0)));
+            $targetAccountIds = array_values(array_unique(array_filter(array_map('intval', is_array($args['targets'] ?? null) ? $args['targets'] : []), static fn($v) => $v > 0)));
+            $requestedPlatforms = is_array($args['platforms'] ?? null) ? array_values(array_unique(array_map('strtolower', array_map('strval', $args['platforms'])))) : [];
+
+            if ($caption === '' && empty($mediaIds)) {
+                throw new InvalidArgumentException('caption or at least one media_id is required.');
+            }
+            if (empty($targetAccountIds)) {
+                throw new InvalidArgumentException('targets must contain at least one connected social_accounts.id.');
+            }
+            if (count($mediaIds) > 10) {
+                throw new InvalidArgumentException('Maximum 10 media items allowed per post.');
+            }
+
+            // Default status for MCP is ALWAYS 'pending' unless explicitly specified
+            $requestedStatus = strtolower(trim((string) ($args['status'] ?? 'pending')));
+            if (!in_array($requestedStatus, ['pending', 'draft', 'scheduled', 'publish_now'], true)) {
+                throw new InvalidArgumentException('Invalid status. Allowed: pending, draft, scheduled, publish_now.');
+            }
+
+            $scheduledUtc = null;
+            if ($requestedStatus === 'scheduled') {
+                $rawSched = trim((string) ($args['scheduled_at'] ?? ''));
+                if ($rawSched === '') {
+                    throw new InvalidArgumentException('scheduled_at is required when status is "scheduled".');
+                }
+                $scheduledUtc = mcp_parse_social_scheduled_at($rawSched);
+            }
+
+            $resolvedTargets = mcp_resolve_social_targets($pdo, $targetAccountIds, $requestedPlatforms);
+            $hasInstagram = false;
+            foreach ($resolvedTargets as $rt) {
+                if ($rt['platform'] === 'instagram') {
+                    $hasInstagram = true;
+                    break;
+                }
+            }
+            if ($hasInstagram) {
+                if (mb_strlen($caption, 'UTF-8') > 2200) {
+                    throw new InvalidArgumentException('Instagram captions cannot exceed 2200 characters.');
+                }
+                if (empty($mediaIds)) {
+                    throw new InvalidArgumentException('Instagram requires at least one image or video (media_ids).');
+                }
+            }
+
+            // Validate media rows exist & constraints (video cannot be mixed with carousel)
+            if (!empty($mediaIds)) {
+                $ph = implode(',', array_fill(0, count($mediaIds), '?'));
+                $mCheck = $pdo->prepare("SELECT id, media_type FROM social_post_media WHERE id IN ($ph)");
+                $mCheck->execute($mediaIds);
+                $mRows = $mCheck->fetchAll();
+                if (count($mRows) !== count($mediaIds)) {
+                    throw new InvalidArgumentException('One or more media_ids were not found. Upload media first with upload_social_media.');
+                }
+                $videoCount = count(array_filter($mRows, static fn($m) => $m['media_type'] === 'video'));
+                if ($videoCount > 0 && count($mRows) > 1) {
+                    throw new InvalidArgumentException('A video post cannot be combined with other media items.');
+                }
+            }
+
+            $dbStatus = $requestedStatus === 'publish_now' ? 'publishing' : $requestedStatus;
+            $pdo->beginTransaction();
+            try {
+                $ins = $pdo->prepare("
+                    INSERT INTO social_posts (caption, first_comment, status, scheduled_at, created_by, source, idempotency_key)
+                    VALUES (?, ?, ?, ?, ?, 'mcp', ?)
+                ");
+                $ins->execute([
+                    $caption,
+                    $firstComment !== '' ? $firstComment : null,
+                    $dbStatus,
+                    $scheduledUtc,
+                    (int) ($auth['user_id'] ?? 1),
+                    $idempotencyKey !== '' ? $idempotencyKey : null,
+                ]);
+                $postId = (int) $pdo->lastInsertId();
+
+                foreach ($mediaIds as $idx => $mid) {
+                    $pdo->prepare("UPDATE social_post_media SET post_id = ?, sort_order = ? WHERE id = ? AND (post_id IS NULL OR post_id = ?)")
+                        ->execute([$postId, $idx, $mid, $postId]);
+                }
+
+                $cStat = $firstComment !== '' ? 'pending' : 'none';
+                $insT = $pdo->prepare("
+                    INSERT INTO social_post_targets (post_id, account_id, platform, status, comment_status)
+                    VALUES (?, ?, ?, 'pending', ?)
+                ");
+                foreach ($resolvedTargets as $rt) {
+                    $insT->execute([$postId, $rt['account_id'], $rt['platform'], $cStat]);
+                }
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                $pdo->rollBack();
+                throw $ex;
+            }
+
+            $publishReport = null;
+            if ($requestedStatus === 'publish_now') {
+                $svc = new MetaPublisherService($pdo);
+                $publishReport = $svc->publishPost($postId, false, false);
+            }
+
+            $post = mcp_fetch_social_post($pdo, $postId);
+            mcp_audit_log($pdo, $auth, $name, $postId, 'CREATE', 201, ['status' => $post['status'] ?? $dbStatus]);
+            return [
+                'deduplicated' => false,
+                'post' => $post,
+                'publish_report' => $publishReport,
+                'note' => $requestedStatus === 'pending'
+                    ? 'Post saved as "pending" in the dashboard for manual approval.'
+                    : null,
+            ];
+
+        case 'get_social_post':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $postId = (int) ($args['id'] ?? 0);
+            if ($postId <= 0) {
+                throw new InvalidArgumentException('Valid integer id is required.');
+            }
+            $post = mcp_fetch_social_post($pdo, $postId);
+            if (!$post) {
+                throw new InvalidArgumentException("Social post #$postId not found.");
+            }
+            mcp_audit_log($pdo, $auth, $name, $postId, 'READ', 200, []);
+            return ['post' => $post];
+
+        case 'list_social_posts':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $where = ['p.deleted_at IS NULL'];
+            $bind = [];
+            if (!empty($args['status'])) {
+                $where[] = 'p.status = ?';
+                $bind[] = (string) $args['status'];
+            }
+            if (!empty($args['source']) && in_array($args['source'], ['dashboard', 'mcp'], true)) {
+                $where[] = 'p.source = ?';
+                $bind[] = (string) $args['source'];
+            }
+            if (!empty($args['account_id'])) {
+                $where[] = 'EXISTS (SELECT 1 FROM social_post_targets t WHERE t.post_id = p.id AND t.account_id = ?)';
+                $bind[] = (int) $args['account_id'];
+            }
+            $limit = max(1, min(50, (int) ($args['limit'] ?? 20)));
+            $st = $pdo->prepare("SELECT p.id FROM social_posts p WHERE " . implode(' AND ', $where) . " ORDER BY p.id DESC LIMIT $limit");
+            $st->execute($bind);
+            $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN) ?: []);
+            $posts = [];
+            foreach ($ids as $pid) {
+                $row = mcp_fetch_social_post($pdo, $pid);
+                if ($row) {
+                    $posts[] = $row;
+                }
+            }
+            mcp_audit_log($pdo, $auth, $name, null, 'READ', 200, ['count' => count($posts)]);
+            return ['posts' => $posts, 'count' => count($posts)];
+
+        case 'update_social_post':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $postId = (int) ($args['id'] ?? 0);
+            if ($postId <= 0) {
+                throw new InvalidArgumentException('Valid integer id is required.');
+            }
+            $st = $pdo->prepare("SELECT * FROM social_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $st->execute([$postId]);
+            $existing = $st->fetch();
+            if (!$existing) {
+                throw new InvalidArgumentException("Social post #$postId not found.");
+            }
+            if (in_array($existing['status'], ['published', 'publishing'], true)) {
+                throw new InvalidArgumentException('Cannot update a post that is already published or currently publishing.');
+            }
+
+            $caption = array_key_exists('caption', $args) ? trim((string) $args['caption']) : (string) $existing['caption'];
+            $firstComment = array_key_exists('first_comment', $args)
+                ? trim((string) $args['first_comment'])
+                : trim((string) ($existing['first_comment'] ?? ''));
+            $newStatus = array_key_exists('status', $args) ? strtolower(trim((string) $args['status'])) : (string) $existing['status'];
+            if (!in_array($newStatus, ['pending', 'draft', 'scheduled', 'failed', 'partial'], true)) {
+                throw new InvalidArgumentException('Invalid status for update_social_post. Use publish_social_post to publish immediately.');
+            }
+
+            $scheduledUtc = $existing['scheduled_at'];
+            if ($newStatus === 'scheduled') {
+                if (array_key_exists('scheduled_at', $args)) {
+                    $scheduledUtc = mcp_parse_social_scheduled_at((string) $args['scheduled_at']);
+                } elseif (empty($scheduledUtc) || strtotime((string) $scheduledUtc . ' UTC') <= time()) {
+                    throw new InvalidArgumentException('A future scheduled_at timestamp is required when status is "scheduled".');
+                }
+            } elseif (array_key_exists('status', $args) && $newStatus !== 'scheduled') {
+                $scheduledUtc = null;
+            }
+
+            $pdo->beginTransaction();
+            try {
+                $pdo->prepare("
+                    UPDATE social_posts
+                    SET caption = ?, first_comment = ?, status = ?, scheduled_at = ?
+                    WHERE id = ?
+                ")->execute([
+                    $caption,
+                    $firstComment !== '' ? $firstComment : null,
+                    $newStatus,
+                    $scheduledUtc,
+                    $postId,
+                ]);
+
+                if (array_key_exists('media_ids', $args) && is_array($args['media_ids'])) {
+                    $mediaIds = array_values(array_unique(array_filter(array_map('intval', $args['media_ids']), static fn($v) => $v > 0)));
+                    if (count($mediaIds) > 10) {
+                        throw new InvalidArgumentException('Maximum 10 media items allowed.');
+                    }
+                    $pdo->prepare("UPDATE social_post_media SET post_id = NULL WHERE post_id = ?")->execute([$postId]);
+                    foreach ($mediaIds as $idx => $mid) {
+                        $pdo->prepare("UPDATE social_post_media SET post_id = ?, sort_order = ? WHERE id = ? AND (post_id IS NULL OR post_id = ?)")
+                            ->execute([$postId, $idx, $mid, $postId]);
+                    }
+                }
+
+                if (array_key_exists('targets', $args) && is_array($args['targets'])) {
+                    $targetAccountIds = array_values(array_unique(array_filter(array_map('intval', $args['targets']), static fn($v) => $v > 0)));
+                    $requestedPlatforms = is_array($args['platforms'] ?? null) ? array_values(array_unique(array_map('strtolower', array_map('strval', $args['platforms'])))) : [];
+                    $resolvedTargets = mcp_resolve_social_targets($pdo, $targetAccountIds, $requestedPlatforms);
+                    $pdo->prepare("DELETE FROM social_post_targets WHERE post_id = ? AND status != 'published'")->execute([$postId]);
+                    $cStat = $firstComment !== '' ? 'pending' : 'none';
+                    $insT = $pdo->prepare("
+                        INSERT IGNORE INTO social_post_targets (post_id, account_id, platform, status, comment_status)
+                        VALUES (?, ?, ?, 'pending', ?)
+                    ");
+                    foreach ($resolvedTargets as $rt) {
+                        $insT->execute([$postId, $rt['account_id'], $rt['platform'], $cStat]);
+                    }
+                } else {
+                    $cStat = $firstComment !== '' ? 'pending' : 'none';
+                    $pdo->prepare("UPDATE social_post_targets SET comment_status = ? WHERE post_id = ? AND comment_status != 'published'")
+                        ->execute([$cStat, $postId]);
+                }
+
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                $pdo->rollBack();
+                throw $ex;
+            }
+
+            $post = mcp_fetch_social_post($pdo, $postId);
+            mcp_audit_log($pdo, $auth, $name, $postId, 'UPDATE', 200, ['status' => $post['status'] ?? $newStatus]);
+            return ['post' => $post];
+
+        case 'publish_social_post':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            require_once dirname(__DIR__) . '/meta-social/MetaPublisherService.php';
+            meta_social_ensure_tables($pdo);
+            $postId = (int) ($args['id'] ?? 0);
+            if ($postId <= 0) {
+                throw new InvalidArgumentException('Valid integer id is required.');
+            }
+            $retryOnly = !empty($args['retry_failed_only']);
+            $svc = new MetaPublisherService($pdo);
+            $report = $svc->publishPost($postId, $retryOnly, false);
+            $post = mcp_fetch_social_post($pdo, $postId);
+            mcp_audit_log($pdo, $auth, $name, $postId, 'UPDATE', !empty($report['ok']) ? 200 : 422, ['status' => $report['status'] ?? null]);
+            return [
+                'publish_report' => $report,
+                'post' => $post,
+            ];
+
+        case 'delete_social_post':
+            require_once dirname(__DIR__) . '/migrations/migrate.php';
+            meta_social_ensure_tables($pdo);
+            $postId = (int) ($args['id'] ?? 0);
+            if ($postId <= 0) {
+                throw new InvalidArgumentException('Valid integer id is required.');
+            }
+            $st = $pdo->prepare("UPDATE social_posts SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL");
+            $st->execute([$postId]);
+            if ($st->rowCount() === 0) {
+                throw new InvalidArgumentException("Social post #$postId not found or already deleted.");
+            }
+            mcp_audit_log($pdo, $auth, $name, $postId, 'DELETE', 200, []);
+            return [
+                'deleted' => true,
+                'id' => $postId,
+                'note' => 'Post soft-deleted from the 9sty dashboard only. Posts already published on Facebook or Instagram are NOT deleted on Meta.',
+            ];
+
         default:
             throw new InvalidArgumentException("Unknown tool: $name");
     }
+}
+
+function mcp_parse_social_scheduled_at(string $raw): string
+{
+    $raw = trim($raw);
+    if ($raw === '') {
+        throw new InvalidArgumentException('scheduled_at cannot be empty.');
+    }
+    $casaTz = new DateTimeZone('Africa/Casablanca');
+    $utcTz = new DateTimeZone('UTC');
+    try {
+        $hasExplicitTz = (bool) preg_match('/(Z|[+\-]\d{2}:?\d{2})$/i', $raw);
+        $dt = $hasExplicitTz ? new DateTimeImmutable($raw) : new DateTimeImmutable($raw, $casaTz);
+        $utcDt = $dt->setTimezone($utcTz);
+    } catch (Throwable $e) {
+        throw new InvalidArgumentException('Invalid scheduled_at format. Use YYYY-MM-DD HH:MM (Africa/Casablanca) or ISO-8601.');
+    }
+    if ($utcDt->getTimestamp() <= time() + 15) {
+        throw new InvalidArgumentException('scheduled_at must be in the future (Africa/Casablanca timezone).');
+    }
+    return $utcDt->format('Y-m-d H:i:s');
+}
+
+function mcp_resolve_social_targets(PDO $pdo, array $accountIds, array $requestedPlatforms): array
+{
+    $ph = implode(',', array_fill(0, count($accountIds), '?'));
+    $st = $pdo->prepare("
+        SELECT id, page_name, ig_user_id, is_enabled
+        FROM social_accounts
+        WHERE id IN ($ph) AND disconnected_at IS NULL AND is_enabled = 1
+    ");
+    $st->execute($accountIds);
+    $accounts = $st->fetchAll();
+    if (empty($accounts)) {
+        throw new InvalidArgumentException('No enabled connected social accounts matched the provided targets.');
+    }
+
+    $resolved = [];
+    foreach ($accounts as $acc) {
+        $hasIg = !empty($acc['ig_user_id']);
+        if (empty($requestedPlatforms)) {
+            $plats = $hasIg ? ['facebook', 'instagram'] : ['facebook'];
+        } else {
+            $plats = [];
+            foreach ($requestedPlatforms as $p) {
+                if ($p === 'facebook') {
+                    $plats[] = 'facebook';
+                } elseif ($p === 'instagram') {
+                    if (!$hasIg) {
+                        throw new InvalidArgumentException("Account #{$acc['id']} ({$acc['page_name']}) has no linked Instagram Business account.");
+                    }
+                    $plats[] = 'instagram';
+                }
+            }
+        }
+        foreach (array_unique($plats) as $p) {
+            $resolved[] = ['account_id' => (int) $acc['id'], 'platform' => $p];
+        }
+    }
+    if (empty($resolved)) {
+        throw new InvalidArgumentException('No valid (account, platform) targets resolved.');
+    }
+    return $resolved;
+}
+
+function mcp_fetch_social_post(PDO $pdo, int $postId): ?array
+{
+    $st = $pdo->prepare("SELECT * FROM social_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+    $st->execute([$postId]);
+    $p = $st->fetch();
+    if (!$p) {
+        return null;
+    }
+
+    $mSt = $pdo->prepare("
+        SELECT id, media_type, mime_type, width, height, file_size, public_url, jpeg_public_url, sort_order
+        FROM social_post_media
+        WHERE post_id = ?
+        ORDER BY sort_order ASC, id ASC
+    ");
+    $mSt->execute([$postId]);
+    $media = $mSt->fetchAll();
+
+    $tSt = $pdo->prepare("
+        SELECT t.id, t.account_id, t.platform, t.status, t.remote_post_id, t.permalink,
+               t.comment_status, t.comment_id, t.comment_error, t.last_error, t.attempts,
+               t.next_retry_at, t.published_at, a.page_name, a.ig_username
+        FROM social_post_targets t
+        JOIN social_accounts a ON a.id = t.account_id
+        WHERE t.post_id = ?
+        ORDER BY t.id ASC
+    ");
+    $tSt->execute([$postId]);
+    $targets = $tSt->fetchAll();
+
+    $schedCasa = null;
+    if (!empty($p['scheduled_at'])) {
+        try {
+            $dt = new DateTimeImmutable((string) $p['scheduled_at'], new DateTimeZone('UTC'));
+            $schedCasa = $dt->setTimezone(new DateTimeZone('Africa/Casablanca'))->format('Y-m-d H:i:s');
+        } catch (Throwable $e) {
+        }
+    }
+
+    return [
+        'id' => (int) $p['id'],
+        'caption' => $p['caption'],
+        'first_comment' => $p['first_comment'],
+        'status' => $p['status'],
+        'source' => $p['source'],
+        'idempotency_key' => $p['idempotency_key'],
+        'scheduled_at_utc' => $p['scheduled_at'],
+        'scheduled_at_casablanca' => $schedCasa,
+        'published_at' => $p['published_at'],
+        'created_at' => $p['created_at'],
+        'media' => $media,
+        'targets' => $targets,
+    ];
 }
 
 // =========================================================================

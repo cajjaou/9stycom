@@ -52,6 +52,11 @@ function mcp_scopes_catalog(): array
             'description' => 'الاطلاع على الزوار اليوميين، أداء المنشورات، الشورتس، والبنرات.',
             'icon'        => 'bar-chart-3',
         ],
+        'social:write' => [
+            'label'       => 'النشر على فيسبوك وإنستغرام (Meta Social Publishing)',
+            'description' => 'عرض صفحات Meta المرتبطة، رفع الوسائط، وإنشاء أو جدولة أو نشر منشورات فيسبوك وإنستغرام (تُحفظ افتراضياً بانتظار الموافقة).',
+            'icon'        => 'share-2',
+        ],
     ];
 }
 
