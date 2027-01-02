@@ -132,7 +132,7 @@ class MetaGraphClient
             return 'انتهت صلاحية رمز الوصول (Access Token) أو تم إلغاؤه. يرجى تجديد التوكن وإعادة اكتشاف الحسابات.';
         }
         if (in_array($code, [10, 200, 294], true)) {
-            return 'صلاحية مفقودة في التوكن (تأكد من منح pages_show_list, pages_manage_posts, pages_read_engagement, instagram_basic, instagram_content_publish, instagram_manage_comments): ' . $raw;
+            return 'صلاحية مفقودة في التوكن (تأكد من منح pages_show_list, pages_manage_posts, pages_read_engagement, read_insights, instagram_basic, instagram_content_publish, instagram_manage_comments): ' . $raw;
         }
         if (in_array($code, [4, 17, 32, 613], true)) {
             return 'تم تجاوز حد الطلبات المؤقت من Meta (Rate Limit). سيتم المحاولة لاحقاً.';
@@ -266,6 +266,115 @@ class MetaGraphClient
             'ig_username'  => !empty($igData['username']) ? (string) $igData['username'] : null,
             'ig_picture'   => !empty($igData['profile_picture_url']) ? (string) $igData['profile_picture_url'] : null,
             'error'        => $igError,
+        ];
+    }
+
+    /**
+     * Fetch lifetime views count for a published Facebook Page post or video.
+     * Uses Meta's unified `post_media_view` metric (with fallback to `total_video_views` for video nodes).
+     */
+    public function getFacebookPostViews(
+        string $remotePostId,
+        string $pageAccessToken,
+        ?string $pageId = null,
+        array $logCtx = []
+    ): array {
+        $remotePostId = trim($remotePostId);
+        if ($remotePostId === '' || $pageAccessToken === '') {
+            return ['ok' => false, 'views' => null, 'permission_missing' => false, 'error' => 'معرف المنشور أو التوكن مفقود.'];
+        }
+
+        $baseCtx = $logCtx + ['platform' => 'facebook'];
+        $extractVal = static function (array $data): ?int {
+            $rows = $data['data'] ?? [];
+            if (!is_array($rows) || empty($rows[0])) {
+                return null;
+            }
+            $row = $rows[0];
+            if (isset($row['values'][0]['value']) && is_numeric($row['values'][0]['value'])) {
+                return (int) $row['values'][0]['value'];
+            }
+            if (isset($row['total_value']['value']) && is_numeric($row['total_value']['value'])) {
+                return (int) $row['total_value']['value'];
+            }
+            return null;
+        };
+
+        $isPermErr = static function (array $res): bool {
+            $code = (int) ($res['error_code'] ?? 0);
+            $msg = strtolower((string) ($res['error_message'] ?? ''));
+            if (in_array($code, [10, 200, 294], true)) {
+                return true;
+            }
+            return str_contains($msg, 'read_insights') || str_contains($msg, 'permission');
+        };
+
+        // 1. Primary: GET /{remote_post_id}/insights?metric=post_media_view
+        $res = $this->request('GET', '/' . $remotePostId . '/insights', [
+            'metric'       => 'post_media_view',
+            'access_token' => $pageAccessToken,
+        ], $baseCtx + ['action' => 'fb_get_post_views']);
+
+        if ($res['ok']) {
+            $val = $extractVal($res['data']);
+            if ($val !== null) {
+                return ['ok' => true, 'views' => $val, 'permission_missing' => false, 'error' => null];
+            }
+        } elseif ($isPermErr($res)) {
+            return [
+                'ok'                 => false,
+                'views'              => null,
+                'permission_missing' => true,
+                'error'              => $res['friendly_error'] ?: $res['error_message'],
+            ];
+        }
+
+        // 2. Fallback for video posts where remote_post_id is a raw video ID (no underscore)
+        if (!str_contains($remotePostId, '_')) {
+            if ($pageId !== null && $pageId !== '') {
+                $compoundRes = $this->request('GET', '/' . $pageId . '_' . $remotePostId . '/insights', [
+                    'metric'       => 'post_media_view',
+                    'access_token' => $pageAccessToken,
+                ], $baseCtx + ['action' => 'fb_get_post_views_compound']);
+                if ($compoundRes['ok']) {
+                    $val = $extractVal($compoundRes['data']);
+                    if ($val !== null) {
+                        return ['ok' => true, 'views' => $val, 'permission_missing' => false, 'error' => null];
+                    }
+                } elseif ($isPermErr($compoundRes)) {
+                    return [
+                        'ok'                 => false,
+                        'views'              => null,
+                        'permission_missing' => true,
+                        'error'              => $compoundRes['friendly_error'] ?: $compoundRes['error_message'],
+                    ];
+                }
+            }
+
+            $vidRes = $this->request('GET', '/' . $remotePostId . '/video_insights', [
+                'metric'       => 'total_video_views',
+                'access_token' => $pageAccessToken,
+            ], $baseCtx + ['action' => 'fb_get_video_views']);
+            if ($vidRes['ok']) {
+                $val = $extractVal($vidRes['data']);
+                if ($val !== null) {
+                    return ['ok' => true, 'views' => $val, 'permission_missing' => false, 'error' => null];
+                }
+            } elseif ($isPermErr($vidRes)) {
+                return [
+                    'ok'                 => false,
+                    'views'              => null,
+                    'permission_missing' => true,
+                    'error'              => $vidRes['friendly_error'] ?: $vidRes['error_message'],
+                ];
+            }
+        }
+
+        return [
+            'ok'                 => false,
+            'views'              => null,
+            'permission_missing' => false,
+            'error'              => $res['friendly_error'] ?: ($res['error_message'] ?: 'لا تتوفر بيانات مشاهدات لهذا المنشور بعد.'),
         ];
     }
 

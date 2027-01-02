@@ -35,6 +35,7 @@ Request/grant the following permissions when generating your User Access Token (
 |---|---|
 | `pages_show_list` | Discover all Facebook Pages you manage (`/me/accounts`) |
 | `pages_read_engagement` | Read Page metadata, permalinks, and linked Instagram Business accounts |
+| `read_insights` | Fetch Facebook post views (`post_media_view` / `total_video_views`) in the dashboard |
 | `pages_manage_posts` | Publish photos, carousels, videos, and text posts to your Facebook Pages |
 | `pages_manage_engagement` | Publish the optional **First Comment** on Facebook (`POST /{post-id}/comments`) |
 | `instagram_basic` | Read linked Instagram Professional account ID, username, and profile picture |

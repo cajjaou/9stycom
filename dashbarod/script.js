@@ -4715,10 +4715,10 @@ function loadMetaAccountsPanel() {
       const accRows = accounts.map(acc => {
         const pic = acc.page_picture
           ? `<img src="${escapeHTML(acc.page_picture)}" alt="" style="width:42px;height:42px;border-radius:10px;object-fit:cover;border:1px solid var(--border);flex-shrink:0;">`
-          : `<div style="width:42px;height:42px;border-radius:10px;background:var(--surface-2);display:grid;place-items:center;color:var(--info);flex-shrink:0;"><i class="fa-brands fa-facebook-f"></i></div>`;
+          : `<div style="width:42px;height:42px;border-radius:10px;background:#1877F2;display:grid;place-items:center;color:#fff;flex-shrink:0;">${socialIconSvg('facebook', 18)}</div>`;
         const igHtml = acc.ig_user_id
           ? `<div style="display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--border);padding:3px 9px;border-radius:999px;font-size:12px;">
-               ${acc.ig_picture ? `<img src="${escapeHTML(acc.ig_picture)}" alt="" style="width:18px;height:18px;border-radius:50%;object-fit:cover;">` : '<i class="fa-brands fa-instagram" style="color:#E4405F;"></i>'}
+               ${acc.ig_picture ? `<img src="${escapeHTML(acc.ig_picture)}" alt="" style="width:18px;height:18px;border-radius:50%;object-fit:cover;">` : `<span style="color:#E4405F;display:inline-flex;">${socialIconSvg('instagram', 15)}</span>`}
                <span style="direction:ltr;font-weight:700;">@${escapeHTML(acc.ig_username || acc.ig_user_id)}</span>
              </div>`
           : '<span style="color:var(--text-faint);font-size:12px;">غير مرتبط بحساب إنستغرام</span>';
@@ -4998,10 +4998,63 @@ function metaDisconnectAccount(id, pageName) {
 }
 
 // =========================================================================
-// SOCIAL POSTS MODULE (PHASE 2 — LIST & NEW/EDIT POST WITH LIVE PREVIEW)
+// SOCIAL POSTS MODULE (LIST, VIEWS SYNC & NEW/EDIT POST WITH LIVE PREVIEW)
 // =========================================================================
-var socialPostsState = { page: 1, status: '', account_id: '', search: '' };
+var socialPostsState = { page: 1, status: '', account_id: '', search: '', viewsPermMissing: false, visiblePostIds: [] };
 var socialEditorState = { id: null, media: [], previewTab: 'facebook', accounts: [] };
+
+function socialIconSvg(name, size = 14) {
+  const s = Number(size) || 14;
+  const base = `width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true" style="display:inline-block;vertical-align:middle;flex-shrink:0;"`;
+  switch (name) {
+    case 'facebook':
+      return `<svg ${base} fill="currentColor"><path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z"/></svg>`;
+    case 'instagram':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>`;
+    case 'play':
+      return `<svg ${base} fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`;
+    case 'eye':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
+    case 'globe':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`;
+    case 'thumbs-up':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></svg>`;
+    case 'comment':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>`;
+    case 'share':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>`;
+    case 'heart':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>`;
+    case 'send':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`;
+    case 'bookmark':
+      return `<svg ${base} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
+    default:
+      return '';
+  }
+}
+
+function formatSocialViewsCount(num) {
+  if (num === null || num === undefined || num === '') return null;
+  const n = Number(num);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return n.toLocaleString('en-US');
+}
+
+function renderSocialViewsCellHtml(targets) {
+  const fbPublished = (targets || []).filter(t => t.platform === 'facebook' && t.status === 'published');
+  if (!fbPublished.length) {
+    return `<span class="sp-views-empty" title="متاح للمنشورات المنشورة على فيسبوك">—</span>`;
+  }
+  const withViews = fbPublished.filter(t => t.views_count !== null && t.views_count !== undefined && t.views_count !== '');
+  if (!withViews.length) {
+    return `<span class="sp-views-empty" title="اضغط تحديث المشاهدات لجلب العدد من فيسبوك">—</span>`;
+  }
+  const total = withViews.reduce((sum, t) => sum + Number(t.views_count || 0), 0);
+  const lastUpd = withViews.map(t => t.views_updated_at).filter(Boolean).sort().pop() || '';
+  const tip = lastUpd ? `مشاهدات فيسبوك (آخر تحديث: ${lastUpd})` : 'مشاهدات فيسبوك';
+  return `<span class="sp-views-pill" title="${escapeHTML(tip)}">${socialIconSvg('eye', 14)}<span>${escapeHTML(formatSocialViewsCount(total))}</span></span>`;
+}
 
 function socialStatusBadge(st) {
   const map = {
@@ -5038,37 +5091,55 @@ function renderSocialPosts(container, page = 1) {
       }
       const posts = data.posts || [];
       const accounts = data.accounts || [];
+      socialPostsState.visiblePostIds = posts.map(p => Number(p.id));
       const accOpts = '<option value="">كل الصفحات</option>' +
         accounts.map(a => `<option value="${a.id}" ${String(socialPostsState.account_id) === String(a.id) ? 'selected' : ''}>${escapeHTML(a.page_name)}</option>`).join('');
+
+      const staleFbPostIds = [];
+      const nowMs = Date.now();
 
       const rows = posts.map(p => {
         const thumb = p.thumb_url
           ? (p.thumb_type === 'video'
-              ? `<div style="width:54px;height:54px;border-radius:10px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:18px;position:relative;"><i class="fa-solid fa-play"></i></div>`
-              : `<div style="position:relative;width:54px;height:54px;"><img src="${escapeHTML(p.thumb_url)}" alt="" style="width:54px;height:54px;object-fit:cover;border-radius:10px;border:1px solid var(--border);">${Number(p.media_count) > 1 ? `<span style="position:absolute;bottom:2px;left:2px;background:rgba(28,52,82,.85);color:#fff;font-size:10px;padding:1px 5px;border-radius:6px;font-weight:800;">+${Number(p.media_count) - 1}</span>` : ''}</div>`)
-          : '<div style="width:54px;height:54px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);display:grid;place-items:center;color:var(--text-faint);font-size:11px;">نص</div>';
+              ? `<div class="sp-thumb sp-thumb-video">${socialIconSvg('play', 18)}</div>`
+              : `<div class="sp-thumb"><img src="${escapeHTML(p.thumb_url)}" alt="">${Number(p.media_count) > 1 ? `<span class="sp-thumb-count">+${Number(p.media_count) - 1}</span>` : ''}</div>`)
+          : '<div class="sp-thumb sp-thumb-text">نص</div>';
 
-        const excerpt = (p.caption || '').length > 90 ? (p.caption.slice(0, 90) + '...') : (p.caption || '—');
-        const srcTag = p.source === 'mcp' ? '<span class="badge" style="background:#ede9fe;color:#6d28d9;font-size:10px;margin-right:4px;">MCP</span>' : '';
+        const excerpt = (p.caption || '').length > 95 ? (p.caption.slice(0, 95) + '...') : (p.caption || '—');
+        const srcTag = p.source === 'mcp' ? '<span class="sp-src-tag">MCP</span>' : '';
 
-        const targetsHtml = (p.targets || []).map(t => {
+        const targets = p.targets || [];
+        const hasStaleFb = targets.some(t => {
+          if (t.platform !== 'facebook' || t.status !== 'published' || !t.remote_post_id) return false;
+          if (!t.views_updated_at) return true;
+          const ts = Date.parse(String(t.views_updated_at).replace(' ', 'T'));
+          return !Number.isFinite(ts) || (nowMs - ts) > 10 * 60 * 1000;
+        });
+        if (hasStaleFb) staleFbPostIds.push(Number(p.id));
+
+        const targetsHtml = targets.map(t => {
           const isFb = t.platform === 'facebook';
-          const icon = isFb ? '<i class="fa-brands fa-facebook-f"></i>' : '<i class="fa-brands fa-instagram"></i>';
-          const bg = t.status === 'published' ? (isFb ? '#1877F2' : '#E4405F') : (t.status === 'failed' ? '#ef4444' : 'var(--surface-2)');
-          const col = (t.status === 'published' || t.status === 'failed') ? '#fff' : 'var(--text-muted)';
-          const title = `${t.page_name || ''} (${t.platform}) — ${t.status}${t.last_error ? ': ' + t.last_error : ''}`;
-          const linkOpen = t.permalink ? `<a href="${escapeHTML(t.permalink)}" target="_blank" rel="noopener" title="عرض المنشور المباشر — ${escapeHTML(title)}" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:${bg};color:${col};font-size:12px;">${icon}</a>`
-            : `<span title="${escapeHTML(title)}" style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:${bg};color:${col};font-size:12px;border:1px solid var(--border);">${icon}</span>`;
+          const icon = socialIconSvg(isFb ? 'facebook' : 'instagram', 14);
+          const label = isFb ? 'Facebook' : 'Instagram';
+          const stateCls = t.status === 'published'
+            ? (isFb ? 'is-fb-live' : 'is-ig-live')
+            : (t.status === 'failed' ? 'is-failed' : 'is-pending');
+          const title = `${t.page_name || ''} (${label}) — ${t.status}${t.last_error ? ': ' + t.last_error : ''}`;
+          const badge = t.permalink
+            ? `<a href="${escapeHTML(t.permalink)}" target="_blank" rel="noopener" class="sp-plat-pill ${stateCls}" title="عرض المنشور المباشر — ${escapeHTML(title)}">${icon}<span>${label}</span></a>`
+            : `<span class="sp-plat-pill ${stateCls}" title="${escapeHTML(title)}">${icon}<span>${label}</span></span>`;
           const cmtFail = t.comment_status === 'failed'
-            ? `<button type="button" class="act-btn warn" style="width:auto;padding:2px 6px;font-size:10px;" onclick="socialRetryComment(${Number(t.id)})" title="${escapeHTML(t.comment_error || 'فشل التعليق الأول')}">إعادة التعليق</button>`
+            ? `<button type="button" class="act-btn warn" style="width:auto;padding:2px 7px;font-size:10.5px;" onclick="socialRetryComment(${Number(t.id)})" title="${escapeHTML(t.comment_error || 'فشل التعليق الأول')}">إعادة التعليق</button>`
             : '';
-          return linkOpen + cmtFail;
-        }).join(' ');
+          return badge + cmtFail;
+        }).join('');
 
         const datesHtml = `
-          ${p.scheduled_casa ? `<div style="font-size:11.5px;color:#1d4ed8;font-weight:700;">جدولة: ${escapeHTML(p.scheduled_casa)}</div>` : ''}
-          ${p.published_at ? `<div style="font-size:11.5px;color:#059669;font-weight:700;">نُشر: ${escapeHTML(String(p.published_at).slice(0, 16))}</div>` : ''}
-          ${!p.scheduled_casa && !p.published_at ? `<div style="font-size:11.5px;color:var(--text-faint);">${escapeHTML(String(p.created_at || '').slice(0, 16))}</div>` : ''}`;
+          <div class="sp-date-stack">
+            ${p.scheduled_casa ? `<div class="sp-date-sched">جدولة: ${escapeHTML(p.scheduled_casa)}</div>` : ''}
+            ${p.published_at ? `<div class="sp-date-pub">${escapeHTML(String(p.published_at).slice(0, 16))}</div>` : ''}
+            ${!p.scheduled_casa && !p.published_at ? `<div class="sp-date-muted">${escapeHTML(String(p.created_at || '').slice(0, 16))}</div>` : ''}
+          </div>`;
 
         const canApprove = p.status === 'pending';
         const canPublish = ['draft', 'pending', 'scheduled'].includes(p.status);
@@ -5076,12 +5147,13 @@ function renderSocialPosts(container, page = 1) {
 
         return `
           <tr>
-            <td>${thumb}</td>
-            <td style="max-width:280px;">
-              <div dir="auto" style="font-weight:700;font-size:13px;color:var(--text);line-height:1.5;">${escapeHTML(excerpt)}</div>
-              <div style="margin-top:4px;font-size:11px;color:var(--text-faint);">#${p.id} ${srcTag}${p.first_comment ? ' • <span style="color:var(--info);">يحتوي على تعليق أول</span>' : ''}</div>
+            <td style="width:68px;">${thumb}</td>
+            <td class="sp-caption-cell">
+              <div dir="auto" class="sp-caption-text">${escapeHTML(excerpt)}</div>
+              <div class="sp-caption-meta">#${p.id} ${srcTag}${p.first_comment ? ' <span class="sp-meta-dot">•</span> <span class="sp-meta-cmt">تعليق أول</span>' : ''}</div>
             </td>
-            <td><div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">${targetsHtml || '—'}</div></td>
+            <td><div class="sp-plat-group">${targetsHtml || '<span class="sp-views-empty">—</span>'}</div></td>
+            <td data-social-views-post="${Number(p.id)}">${renderSocialViewsCellHtml(targets)}</td>
             <td>${socialStatusBadge(p.status)}</td>
             <td>${datesHtml}</td>
             <td>
@@ -5098,18 +5170,21 @@ function renderSocialPosts(container, page = 1) {
       }).join('');
 
       container.innerHTML = `
-        <div class="card">
+        <div class="card sp-list-card">
           <div class="card-header" style="flex-wrap:wrap;gap:12px;">
             <div>
               <h2>منشورات فيسبوك وإنستغرام <span style="color:var(--text-muted);font-size:13px;">(${data.pagination.total})</span></h2>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" id="social-sync-views-btn" class="btn btn-secondary" onclick="socialSyncViews(true)" title="تحديث عدد المشاهدات من فيسبوك"><i data-lucide="refresh-cw"></i> تحديث المشاهدات</button>
               <button type="button" class="btn btn-secondary" onclick="settingsActiveTab='meta'; loadSection('settings');"><i data-lucide="settings"></i> حسابات Meta</button>
               <button type="button" class="btn" onclick="loadSocialPostEditor(null, true)"><i data-lucide="plus"></i> منشور جديد</button>
             </div>
           </div>
 
-          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
+          <div id="social-views-perm-banner" class="sp-perm-banner" style="display:none;"></div>
+
+          <div class="sp-filter-bar">
             <input type="text" id="social-search-inp" class="form-control" style="flex:1;min-width:190px;" placeholder="بحث في نص المنشورات..." value="${escapeHTML(socialPostsState.search)}" onkeydown="if(event.key==='Enter'){socialPostsState.search=this.value.trim();renderSocialPosts(document.getElementById('main-content'),1);}">
             <select class="form-control" style="width:auto;min-width:150px;" onchange="socialPostsState.status=this.value; renderSocialPosts(document.getElementById('main-content'), 1);">
               <option value="">كل الحالات</option>
@@ -5127,19 +5202,20 @@ function renderSocialPosts(container, page = 1) {
           </div>
 
           <div class="table-responsive">
-            <table>
+            <table class="sp-list-table">
               <thead>
                 <tr>
                   <th>معاينة</th>
                   <th>النص (Caption)</th>
-                  <th>المنصات والروابط</th>
+                  <th>المنصات</th>
+                  <th>المشاهدات</th>
                   <th>الحالة</th>
                   <th>التاريخ</th>
                   <th>إجراءات</th>
                 </tr>
               </thead>
               <tbody>
-                ${rows || `<tr><td colspan="6"><div class="empty-state"><i data-lucide="send"></i><p>لا توجد منشورات سوشيال بعد</p><button class="btn" style="margin-top:10px;" onclick="loadSocialPostEditor(null, true)"><i data-lucide="plus"></i> إنشاء أول منشور</button></div></td></tr>`}
+                ${rows || `<tr><td colspan="7"><div class="empty-state"><i data-lucide="send"></i><p>لا توجد منشورات سوشيال بعد</p><button class="btn" style="margin-top:10px;" onclick="loadSocialPostEditor(null, true)"><i data-lucide="plus"></i> إنشاء أول منشور</button></div></td></tr>`}
               </tbody>
             </table>
           </div>
@@ -5148,9 +5224,78 @@ function renderSocialPosts(container, page = 1) {
 
       refreshIcons();
       bindPagination(container, p => renderSocialPosts(container, p));
+
+      // Silent background sync for stale/unfetched Facebook post views
+      if (staleFbPostIds.length > 0 && !socialPostsState.viewsPermMissing) {
+        socialSyncViews(false, staleFbPostIds);
+      }
     })
     .catch(() => {
       container.innerHTML = '<div class="error-msg">تعذّر تحميل منشورات السوشيال</div>';
+    });
+}
+
+function socialSyncViews(force = true, explicitPostIds = null) {
+  const btn = document.getElementById('social-sync-views-btn');
+  const postIds = Array.isArray(explicitPostIds) ? explicitPostIds : (socialPostsState.visiblePostIds || []);
+  if (!postIds.length) {
+    if (force) showToast('لا توجد منشورات لتحديث مشاهداتها.', 'info');
+    return;
+  }
+  if (force && btn) {
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+  }
+  const fd = new FormData();
+  fd.append('_csrf', getCsrfToken());
+  fd.append('post_ids', JSON.stringify(postIds));
+  if (force) fd.append('force', '1');
+
+  fetch('api.php?action=social_sync_views', {
+    method: 'POST',
+    headers: { 'X-CSRF-Token': getCsrfToken() },
+    body: fd
+  })
+    .then(r => r.json())
+    .then(d => {
+      if (d.permission_missing) {
+        socialPostsState.viewsPermMissing = true;
+        const banner = document.getElementById('social-views-perm-banner');
+        if (banner) {
+          banner.style.display = 'flex';
+          banner.innerHTML = `<span>${escapeHTML(d.message || 'يتطلب جلب المشاهدات صلاحية read_insights في توكن Meta.')}</span>`;
+        }
+        if (force) showToast(d.message || 'صلاحية read_insights مطلوبة في توكن Meta.', 'error');
+        return;
+      }
+      if (d.updated && typeof d.updated === 'object') {
+        const byPost = {};
+        Object.values(d.updated).forEach(item => {
+          const pid = Number(item.post_id);
+          if (!byPost[pid]) byPost[pid] = { total: 0, updated_at: item.views_updated_at || '' };
+          byPost[pid].total += Number(item.views_count || 0);
+        });
+        Object.keys(byPost).forEach(pid => {
+          const cell = document.querySelector(`[data-social-views-post="${pid}"]`);
+          if (cell) {
+            const info = byPost[pid];
+            const tip = info.updated_at ? `مشاهدات فيسبوك (آخر تحديث: ${info.updated_at})` : 'مشاهدات فيسبوك';
+            cell.innerHTML = `<span class="sp-views-pill" title="${escapeHTML(tip)}">${socialIconSvg('eye', 14)}<span>${escapeHTML(formatSocialViewsCount(info.total))}</span></span>`;
+          }
+        });
+      }
+      if (force) {
+        showToast(d.message || 'تم تحديث المشاهدات.', d.success ? 'success' : 'error');
+      }
+    })
+    .catch(() => {
+      if (force) showToast('تعذر الاتصال بخادم تحديث المشاهدات.', 'error');
+    })
+    .finally(() => {
+      if (force && btn) {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+      }
     });
 }
 
@@ -5206,12 +5351,12 @@ function loadSocialPostEditor(id, pushUrl = true) {
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <label class="sp-plat-chip">
                   <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="facebook" ${fbChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:16px;height:16px;accent-color:#1877F2;">
-                  <i class="fa-brands fa-facebook-f" style="color:#1877F2;"></i> Facebook
+                  <span style="color:#1877F2;display:inline-flex;">${socialIconSvg('facebook', 15)}</span> Facebook
                 </label>
                 ${acc.ig_user_id ? `
                 <label class="sp-plat-chip">
                   <input type="checkbox" class="sp-target-cb" data-account-id="${acc.id}" data-platform="instagram" ${igChecked ? 'checked' : ''} onchange="updateSocialPreview()" style="width:16px;height:16px;accent-color:#E4405F;">
-                  <i class="fa-brands fa-instagram" style="color:#E4405F;"></i> Instagram
+                  <span style="color:#E4405F;display:inline-flex;">${socialIconSvg('instagram', 15)}</span> Instagram
                 </label>` : ''}
               </div>
             </div>`;
@@ -5316,8 +5461,8 @@ function loadSocialPostEditor(id, pushUrl = true) {
                   معاينة المنشور
                 </div>
                 <div class="sp-preview-tabs">
-                  <button type="button" class="sp-preview-tab fb active" id="prev-tab-fb" onclick="switchSocialPreviewTab('facebook')"><i class="fa-brands fa-facebook-f"></i> Facebook</button>
-                  <button type="button" class="sp-preview-tab ig" id="prev-tab-ig" onclick="switchSocialPreviewTab('instagram')"><i class="fa-brands fa-instagram"></i> Instagram</button>
+                  <button type="button" class="sp-preview-tab fb active" id="prev-tab-fb" onclick="switchSocialPreviewTab('facebook')">${socialIconSvg('facebook', 14)} Facebook</button>
+                  <button type="button" class="sp-preview-tab ig" id="prev-tab-ig" onclick="switchSocialPreviewTab('instagram')">${socialIconSvg('instagram', 14)} Instagram</button>
                 </div>
               </div>
               <div id="social-live-preview-box"></div>
@@ -5390,7 +5535,7 @@ function renderSocialMediaList() {
   box.innerHTML = list.map((m, idx) => `
     <div class="sp-media-tile">
       ${m.media_type === 'video'
-        ? `<div style="height:76px;background:#1c3452;color:#f1d025;display:grid;place-items:center;font-size:20px;"><i class="fa-solid fa-film"></i></div>`
+        ? `<div style="height:76px;background:#1c3452;color:#f1d025;display:grid;place-items:center;">${socialIconSvg('play', 22)}</div>`
         : `<img src="${escapeHTML(m.public_url)}" alt="">`}
       <div class="sp-media-tile-bar">
         <button type="button" class="act-btn" style="width:20px;height:20px;font-size:10px;" onclick="moveSocialMedia(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="تقديم">▶</button>
@@ -5548,7 +5693,7 @@ function updateSocialPreview() {
       : '';
     const igAvatar = firstAcc.page_picture
       ? `<span class="sp-ig-ring"><img src="${escapeHTML(firstAcc.page_picture)}" alt=""></span>`
-      : `<div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-instagram"></i></div>`;
+      : `<div style="width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#f09433,#dc2743,#bc1888);color:#fff;display:grid;place-items:center;">${socialIconSvg('instagram', 16)}</div>`;
 
     previewBox.innerHTML = `
       <div class="sp-ig-card">
@@ -5562,12 +5707,12 @@ function updateSocialPreview() {
         ${igMediaHtml}
         ${dotsHtml}
         <div class="sp-ig-actions">
-          <div style="display:flex;gap:14px;">
-            <i class="fa-regular fa-heart"></i>
-            <i class="fa-regular fa-comment"></i>
-            <i class="fa-regular fa-paper-plane"></i>
+          <div style="display:flex;gap:14px;align-items:center;">
+            ${socialIconSvg('heart', 20)}
+            ${socialIconSvg('comment', 20)}
+            ${socialIconSvg('send', 19)}
           </div>
-          <i class="fa-regular fa-bookmark"></i>
+          ${socialIconSvg('bookmark', 20)}
         </div>
         <div class="sp-ig-caption" dir="auto">
           <strong style="direction:ltr;margin-left:6px;">${escapeHTML(firstAcc.ig_username || firstAcc.page_name)}</strong>
@@ -5612,7 +5757,7 @@ function updateSocialPreview() {
 
   const fbAvatar = firstAcc.page_picture
     ? `<img class="sp-fb-avatar" src="${escapeHTML(firstAcc.page_picture)}" alt="">`
-    : `<div class="sp-fb-avatar" style="background:#1877F2;color:#fff;display:grid;place-items:center;"><i class="fa-brands fa-facebook-f"></i></div>`;
+    : `<div class="sp-fb-avatar" style="background:#1877F2;color:#fff;display:grid;place-items:center;">${socialIconSvg('facebook', 18)}</div>`;
 
   previewBox.innerHTML = `
     <div class="sp-fb-card">
@@ -5621,7 +5766,7 @@ function updateSocialPreview() {
           ${fbAvatar}
           <div>
             <div class="sp-fb-name">${escapeHTML(firstAcc.page_name)}</div>
-            <div class="sp-fb-meta"><span>الآن</span><span>·</span><i class="fa-solid fa-earth-africa"></i></div>
+            <div class="sp-fb-meta"><span>الآن</span><span>·</span>${socialIconSvg('globe', 12)}</div>
           </div>
         </div>
         <span style="color:#65676b;font-weight:900;letter-spacing:1px;">•••</span>
@@ -5633,15 +5778,15 @@ function updateSocialPreview() {
         <span>${firstComment ? '1 تعليق' : '0 تعليقات'} · 0 مشاركة</span>
       </div>
       <div class="sp-fb-actions">
-        <div class="sp-fb-act"><i class="fa-regular fa-thumbs-up"></i> أعجبني</div>
-        <div class="sp-fb-act"><i class="fa-regular fa-comment"></i> تعليق</div>
-        <div class="sp-fb-act"><i class="fa-solid fa-share"></i> مشاركة</div>
+        <div class="sp-fb-act">${socialIconSvg('thumbs-up', 15)} أعجبني</div>
+        <div class="sp-fb-act">${socialIconSvg('comment', 15)} تعليق</div>
+        <div class="sp-fb-act">${socialIconSvg('share', 15)} مشاركة</div>
       </div>
       ${firstComment ? `
         <div class="sp-fb-first-comment">
           ${firstAcc.page_picture
             ? `<img src="${escapeHTML(firstAcc.page_picture)}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0;" alt="">`
-            : `<div style="width:28px;height:28px;border-radius:50%;background:#1877F2;color:#fff;display:grid;place-items:center;font-size:11px;flex-shrink:0;"><i class="fa-brands fa-facebook-f"></i></div>`}
+            : `<div style="width:28px;height:28px;border-radius:50%;background:#1877F2;color:#fff;display:grid;place-items:center;flex-shrink:0;">${socialIconSvg('facebook', 13)}</div>`}
           <div class="sp-fb-comment-bubble" dir="auto">
             <div style="font-weight:800;font-size:12px;margin-bottom:2px;">${escapeHTML(firstAcc.page_name)} <span style="font-weight:600;font-size:10.5px;color:#1877F2;">• التعليق الأول</span></div>
             <div>${formatSocialPreviewText(firstComment)}</div>

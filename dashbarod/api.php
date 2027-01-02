@@ -5147,6 +5147,7 @@ case 'empty_trash':
                 $ph = implode(',', array_fill(0, count($postIds), '?'));
                 $tStmt = $pdo->prepare("
                     SELECT t.id, t.post_id, t.account_id, t.platform, t.status, t.remote_post_id, t.permalink,
+                           t.views_count, t.views_updated_at,
                            t.comment_status, t.comment_error, t.last_error, t.published_at,
                            a.page_name, a.ig_username
                     FROM social_post_targets t
@@ -5593,6 +5594,125 @@ case 'empty_trash':
             echo json_encode([
                 'success' => !empty($res['ok']),
                 'message' => $res['message'] ?? 'تمت محاولة إرسال التعليق الأول.',
+            ]);
+            break;
+
+        case 'social_sync_views':
+            require_valid_csrf();
+            require_once __DIR__ . '/../migrations/migrate.php';
+            require_once __DIR__ . '/../meta-social/Crypto.php';
+            require_once __DIR__ . '/../meta-social/MetaGraphClient.php';
+            meta_social_ensure_tables($pdo);
+
+            $force = !empty($_POST['force']);
+            $postIdsRaw = $_POST['post_ids'] ?? '';
+            $postIds = [];
+            if (is_array($postIdsRaw)) {
+                $postIds = array_values(array_unique(array_filter(array_map('intval', $postIdsRaw), static fn($v) => $v > 0)));
+            } elseif (is_string($postIdsRaw) && trim($postIdsRaw) !== '') {
+                $decodedIds = json_decode($postIdsRaw, true);
+                if (is_array($decodedIds)) {
+                    $postIds = array_values(array_unique(array_filter(array_map('intval', $decodedIds), static fn($v) => $v > 0)));
+                } else {
+                    $postIds = array_values(array_unique(array_filter(array_map('intval', explode(',', $postIdsRaw)), static fn($v) => $v > 0)));
+                }
+            }
+            $singlePostId = (int) ($_POST['post_id'] ?? 0);
+            if ($singlePostId > 0) {
+                $postIds = [$singlePostId];
+            }
+
+            $where = [
+                "t.platform = 'facebook'",
+                "t.status = 'published'",
+                "t.remote_post_id IS NOT NULL",
+                "t.remote_post_id != ''",
+                "p.deleted_at IS NULL",
+                "a.is_enabled = 1",
+                "a.disconnected_at IS NULL",
+            ];
+            $qParams = [];
+            if (!empty($postIds)) {
+                $postIds = array_slice($postIds, 0, 20);
+                $ph = implode(',', array_fill(0, count($postIds), '?'));
+                $where[] = "t.post_id IN ($ph)";
+                $qParams = array_merge($qParams, $postIds);
+            }
+            if (!$force) {
+                $where[] = "(t.views_updated_at IS NULL OR t.views_updated_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE))";
+            }
+
+            $sql = "
+                SELECT t.id, t.post_id, t.account_id, t.remote_post_id, a.page_id, a.access_token_enc
+                FROM social_post_targets t
+                JOIN social_posts p ON p.id = t.post_id
+                JOIN social_accounts a ON a.id = t.account_id
+                WHERE " . implode(' AND ', $where) . "
+                ORDER BY t.post_id DESC
+                LIMIT 20
+            ";
+            $st = $pdo->prepare($sql);
+            $st->execute($qParams);
+            $rows = $st->fetchAll();
+
+            $client = new MetaGraphClient($pdo);
+            $updStmt = $pdo->prepare("UPDATE social_post_targets SET views_count = ?, views_updated_at = NOW() WHERE id = ?");
+            $updated = [];
+            $permissionMissing = false;
+            $lastError = null;
+
+            foreach ($rows as $row) {
+                $token = MetaSocialCrypto::decrypt((string) $row['access_token_enc']);
+                if ($token === '') {
+                    continue;
+                }
+                $res = $client->getFacebookPostViews(
+                    (string) $row['remote_post_id'],
+                    $token,
+                    (string) ($row['page_id'] ?? ''),
+                    [
+                        'post_id'    => (int) $row['post_id'],
+                        'target_id'  => (int) $row['id'],
+                        'account_id' => (int) $row['account_id'],
+                    ]
+                );
+                if (!empty($res['ok']) && $res['views'] !== null) {
+                    $viewsVal = max(0, (int) $res['views']);
+                    $updStmt->execute([$viewsVal, (int) $row['id']]);
+                    $updated[(int) $row['id']] = [
+                        'post_id'          => (int) $row['post_id'],
+                        'views_count'      => $viewsVal,
+                        'views_updated_at' => date('Y-m-d H:i:s'),
+                    ];
+                } elseif (!empty($res['permission_missing'])) {
+                    $permissionMissing = true;
+                    $lastError = $res['error'] ?: 'صلاحية read_insights غير مفعّلة في توكن Meta.';
+                    break;
+                } else {
+                    $lastError = $res['error'] ?? $lastError;
+                }
+            }
+
+            if ($permissionMissing) {
+                echo json_encode([
+                    'success'            => false,
+                    'permission_missing' => true,
+                    'updated_count'      => count($updated),
+                    'updated'            => $updated,
+                    'message'            => 'يتطلب جلب مشاهدات منشورات فيسبوك صلاحية read_insights في توكن Meta (أضفها عند توليد التوكن ثم أعد ربط الصفحة).',
+                ]);
+                break;
+            }
+
+            echo json_encode([
+                'success'            => true,
+                'permission_missing' => false,
+                'checked_count'      => count($rows),
+                'updated_count'      => count($updated),
+                'updated'            => $updated,
+                'message'            => count($updated) > 0
+                    ? ('تم تحديث مشاهدات ' . count($updated) . ' منشور بنجاح.')
+                    : (count($rows) === 0 ? 'المشاهدات محدّثة بالفعل.' : ($lastError ?: 'لم تتوفر بيانات مشاهدات جديدة بعد.')),
             ]);
             break;
 
